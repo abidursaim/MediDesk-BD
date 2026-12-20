@@ -303,6 +303,7 @@ fun MediDeskApp(
                                             activeModelId = uiState.settings.effectiveModelId,
                                             showPrices = uiState.settings.showPrices,
                                             onSendMessage = { viewModel.sendChatMessage(it) },
+                                            onRetryLastMessage = { viewModel.retryLastMessage() },
                                             onClearChat = { viewModel.clearChatHistory() },
                                             onOpenMedicine = { viewModel.openGuidedMedicineDetail(it) },
                                             onOpenSettings = { viewModel.openSettings() },

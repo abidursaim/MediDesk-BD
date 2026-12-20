@@ -1,9 +1,18 @@
 package com.example.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "cached_medicines")
+@Entity(
+    tableName = "cached_medicines",
+    indices = [
+        Index(value = ["brandName"]),
+        Index(value = ["genericName"]),
+        Index(value = ["isBookmarked"]),
+        Index(value = ["lastAccessedAt"]),
+    ],
+)
 data class CachedMedicineEntity(
     @PrimaryKey val cacheKey: String,
     val brandName: String,

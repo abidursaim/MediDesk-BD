@@ -17,13 +17,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -47,8 +50,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -92,6 +98,7 @@ fun AiChatbotScreen(
     activeModelId: String,
     showPrices: Boolean,
     onSendMessage: (String) -> Unit,
+    onRetryLastMessage: () -> Unit,
     onClearChat: () -> Unit,
     onOpenMedicine: (AiGuidedMedicineItem) -> Unit,
     onOpenSettings: () -> Unit,
@@ -100,10 +107,25 @@ fun AiChatbotScreen(
     val strings = LocalStrings.current
     val semantic = LocalMediDeskColors.current
     var draft by rememberSaveable { mutableStateOf("") }
-    val scrollState = rememberScrollState()
+    val listState = rememberLazyListState()
+    var previousMessageCount by remember { mutableIntStateOf(messages.size) }
+    val isNearBottom by remember {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val total = layoutInfo.totalItemsCount
+            val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total == 0 || lastVisible >= total - 2
+        }
+    }
 
-    LaunchedEffect(messages.size, isSending) {
-        scrollState.animateScrollTo(scrollState.maxValue)
+    LaunchedEffect(messages.size, isSending, error != null) {
+        val lastIsNewUserMessage = messages.size > previousMessageCount &&
+            messages.lastOrNull()?.isUser == true
+        val hasItems = listState.layoutInfo.totalItemsCount > 0
+        if (hasItems && (lastIsNewUserMessage || isNearBottom)) {
+            listState.animateScrollToItem(listState.layoutInfo.totalItemsCount - 1)
+        }
+        previousMessageCount = messages.size
     }
 
     Column(
@@ -173,75 +195,83 @@ fun AiChatbotScreen(
         }
 
         // Conversation History Area
-        Column(
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(vertical = 2.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(scrollState),
+                .weight(1f),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (messages.isEmpty()) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, semantic.cardBorder),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                item(key = "welcome_card") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, semantic.cardBorder),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = strings.chatbotWelcomeTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
                             Text(
-                                text = strings.chatbotWelcomeTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
+                                text = strings.chatbotWelcomeBody,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Text(
-                            text = strings.chatbotWelcomeBody,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                 }
 
-                val starters = if (strings.language == AppLanguage.BN) CHAT_STARTERS_BN else CHAT_STARTERS_EN
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    starters.forEachIndexed { idx, prompt ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, semantic.cardBorder),
-                            modifier = Modifier
-                                .clickable { onSendMessage(prompt) }
-                                .testTag("chat_starter_$idx"),
-                        ) {
-                            Text(
-                                text = prompt,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            )
+                item(key = "chat_starters") {
+                    val starters = if (strings.language == AppLanguage.BN) CHAT_STARTERS_BN else CHAT_STARTERS_EN
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        starters.forEachIndexed { idx, prompt ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, semantic.cardBorder),
+                                modifier = Modifier
+                                    .clickable { onSendMessage(prompt) }
+                                    .testTag("chat_starter_$idx"),
+                            ) {
+                                Text(
+                                    text = prompt,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                )
+                            }
                         }
                     }
                 }
             } else {
-                messages.forEach { msg ->
+                items(
+                    items = messages,
+                    key = { it.id },
+                ) { msg ->
                     if (msg.isUser) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -285,42 +315,40 @@ fun AiChatbotScreen(
             }
 
             if (isSending) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, semantic.cardBorder),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                item(key = "sending_indicator") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, semantic.cardBorder),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                        )
-                        Text(
-                            text = if (strings.language == AppLanguage.BN) {
-                                "ওষুধের তালিকা ও ডোজ প্রস্তুত করা হচ্ছে…"
-                            } else {
-                                "Preparing structured medicine list & dosage…"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Text(
+                                text = strings.chatbotPreparingResponse,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
 
             if (error != null) {
-                ErrorBanner(
-                    error = error,
-                    onOpenSettings = onOpenSettings,
-                    onRetry = {
-                        messages.lastOrNull { it.isUser }?.let { onSendMessage(it.text) }
-                    },
-                )
+                item(key = "error_banner") {
+                    ErrorBanner(
+                        error = error,
+                        onOpenSettings = onOpenSettings,
+                        onRetry = onRetryLastMessage,
+                    )
+                }
             }
         }
 
@@ -384,7 +412,7 @@ fun AiChatbotScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = strings.actionSearch,
+                        contentDescription = strings.chatbotSend,
                         tint = if (draft.isNotBlank() && !isSending) {
                             MaterialTheme.colorScheme.onPrimary
                         } else {
@@ -468,11 +496,35 @@ fun GuidedAiResultCard(
                 }
             }
 
+            var nextStep = 1
+            val normalHeading = if (normalMeds.isNotEmpty()) {
+                formatSectionHeading(nextStep++, strings.aiNormalMedicineHeading, strings.language)
+            } else {
+                ""
+            }
+            val intenseHeading = if (intenseMeds.isNotEmpty()) {
+                formatSectionHeading(nextStep++, strings.aiIntenseMedicineHeading, strings.language)
+            } else {
+                ""
+            }
+            val reasonsTitle = if (isMedicineQuery && response.reasonsBrief.isNotEmpty()) {
+                formatSectionHeading(nextStep++, strings.aiReasonsHeading, strings.language)
+            } else {
+                ""
+            }
+            val hasAdultDose = response.adultDose.summary.isNotBlank()
+            val hasChildDose = response.childDose.summary.isNotBlank()
+            val dosageHeading = if (hasAdultDose || hasChildDose) {
+                formatSectionHeading(nextStep++, strings.aiDosageHeading, strings.language)
+            } else {
+                ""
+            }
+
             // SECTION 1: Normal Medicine Usage (Common Brands)
             if (normalMeds.isNotEmpty()) {
                 HorizontalDivider(color = semantic.subtleDivider)
                 GuidedMedicineListSection(
-                    heading = strings.aiNormalMedicineHeading,
+                    heading = normalHeading,
                     items = normalMeds,
                     showPrices = showPrices,
                     isIntense = false,
@@ -484,7 +536,7 @@ fun GuidedAiResultCard(
             if (intenseMeds.isNotEmpty()) {
                 HorizontalDivider(color = semantic.subtleDivider)
                 GuidedMedicineListSection(
-                    heading = strings.aiIntenseMedicineHeading,
+                    heading = intenseHeading,
                     items = intenseMeds,
                     showPrices = showPrices,
                     isIntense = true,
@@ -495,11 +547,6 @@ fun GuidedAiResultCard(
             // Optional Reasons Brief (when asking about a specific Brand/Generic medicine)
             if (isMedicineQuery && response.reasonsBrief.isNotEmpty()) {
                 HorizontalDivider(color = semantic.subtleDivider)
-                val reasonsTitle = if (intenseMeds.isNotEmpty()) {
-                    if (strings.language == AppLanguage.BN) "৩. ব্যবহারের কারণ" else "3. Medicine Reasons Brief"
-                } else {
-                    strings.aiReasonsHeading
-                }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = reasonsTitle,
@@ -530,21 +577,9 @@ fun GuidedAiResultCard(
                 }
             }
 
-            // SECTION 3 (Last): Brief Dosage Guide
-            val hasAdultDose = response.adultDose.summary.isNotBlank()
-            val hasChildDose = response.childDose.summary.isNotBlank()
+            // Brief Dosage Guide (Last section)
             if (hasAdultDose || hasChildDose) {
                 HorizontalDivider(color = semantic.subtleDivider)
-                val stepNumber = when {
-                    intenseMeds.isNotEmpty() && isMedicineQuery && response.reasonsBrief.isNotEmpty() -> 4
-                    intenseMeds.isNotEmpty() || (isMedicineQuery && response.reasonsBrief.isNotEmpty()) -> 3
-                    else -> 2
-                }
-                val dosageHeading = if (strings.language == AppLanguage.BN) {
-                    "$stepNumber. ${strings.aiDosageHeading}"
-                } else {
-                    "$stepNumber. ${strings.aiDosageHeading}"
-                }
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = dosageHeading,
@@ -810,7 +845,11 @@ private fun GuidedMedicineListSection(
                                     Text(
                                         text = displayPrice!!,
                                         style = MaterialTheme.typography.labelMedium,
-                                        fontFamily = JetBrainsMonoFamily,
+                                        fontFamily = if (strings.language == AppLanguage.EN) {
+                                            JetBrainsMonoFamily
+                                        } else {
+                                            MaterialTheme.typography.labelMedium.fontFamily
+                                        },
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -830,5 +869,19 @@ private fun GuidedMedicineListSection(
             }
         }
     }
+}
+
+private val LEADING_STEP_REGEX = Regex("^[0-9০-৯]+\\.\\s*")
+
+private fun formatSectionHeading(step: Int, rawHeading: String, language: AppLanguage): String {
+    val cleanTitle = rawHeading.replaceFirst(LEADING_STEP_REGEX, "")
+    val formattedStep = if (language == AppLanguage.BN) {
+        step.toString().map { ch ->
+            if (ch in '0'..'9') ('০' + (ch - '0')) else ch
+        }.joinToString("")
+    } else {
+        step.toString()
+    }
+    return "$formattedStep. $cleanTitle"
 }
 

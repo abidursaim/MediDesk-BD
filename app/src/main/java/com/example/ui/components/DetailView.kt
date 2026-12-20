@@ -61,6 +61,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,6 +73,7 @@ import com.example.data.model.CachedMedicineRecord
 import com.example.data.model.DosageSection
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.i18n.MedicineBnLocalizer
+import com.example.ui.theme.BookmarkGold
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalMediDeskColors
 import com.example.ui.viewmodel.DetailUiState
@@ -140,8 +143,12 @@ fun MedicineDetailView(
             val semantic = LocalMediDeskColors.current
             val isOfflineCatalog = record.sourceModel == OfflineCatalogDatabase.OFFLINE_CATALOG_LABEL
 
-            val localizedForm = MedicineBnLocalizer.localizeDosageForm(detail.dosageForm, strings.language)
-            val localizedClass = MedicineBnLocalizer.localizeTherapeuticClass(detail.therapeuticClass, strings.language)
+            val localizedForm = remember(detail.dosageForm, strings.language) {
+                MedicineBnLocalizer.localizeDosageForm(detail.dosageForm, strings.language)
+            }
+            val localizedClass = remember(detail.therapeuticClass, strings.language) {
+                MedicineBnLocalizer.localizeTherapeuticClass(detail.therapeuticClass, strings.language)
+            }
             val localizedUses = remember(detail, strings.language) {
                 MedicineBnLocalizer.localizeUses(detail, strings.language)
             }
@@ -282,7 +289,7 @@ fun MedicineDetailView(
                                             } else {
                                                 strings.actionBookmark
                                             },
-                                            tint = if (record.isBookmarked) Color(0xFFFCD34D) else Color.White,
+                                            tint = if (record.isBookmarked) BookmarkGold else Color.White,
                                         )
                                     }
                                 }
@@ -383,6 +390,7 @@ fun MedicineDetailView(
                                             style = MaterialTheme.typography.titleLarge,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.semantics { heading() },
                                         )
                                         Text(
                                             text = strings.alternativesSubtitle(detail.alternatives.size),
@@ -472,7 +480,7 @@ fun MedicineDetailView(
                         key = { idx, alt -> "${idx}_${alt.brandName}_${alt.company}_${alt.strengthAndForm}" },
                     ) { idx, alt ->
                         val localizedPrice = MedicineBnLocalizer.localizePrice(
-                            alt.approxMrpBdt.ifBlank { "Price unavailable" },
+                            alt.approxMrpBdt.ifBlank { strings.priceUnavailable },
                             strings.language,
                         )
                         val isCurrentBrand = alt.brandName.equals(detail.searchedBrand, ignoreCase = true)
@@ -633,6 +641,7 @@ fun MedicineDetailView(
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.semantics { heading() },
                                 )
                                 if (localizedUses.isEmpty()) {
                                     Text(
@@ -678,7 +687,9 @@ fun MedicineDetailView(
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 2.dp),
+                                modifier = Modifier
+                                    .padding(horizontal = 2.dp)
+                                    .semantics { heading() },
                             )
 
                             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -733,30 +744,30 @@ fun MedicineDetailView(
                                     modifier = Modifier.padding(18.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    val isBn = strings.language == AppLanguage.BN
                                     Text(
-                                        text = if (isBn) "নিরাপত্তা ও সতর্কতা" else "Safety Notes",
+                                        text = strings.safetyNotesTitle,
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.semantics { heading() },
                                     )
                                     if (!detail.pregnancyCategory.isNullOrBlank()) {
                                         Text(
-                                            text = "${if (isBn) "গর্ভাবস্থায়" else "Pregnancy"}: ${detail.pregnancyCategory}",
+                                            text = "${strings.safetyPregnancyLabel}: ${detail.pregnancyCategory}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                     if (!detail.contraindications.isNullOrBlank()) {
                                         Text(
-                                            text = "${if (isBn) "সতর্কতা / নিষেধাজ্ঞা" else "Precautions / Contraindications"}: ${detail.contraindications}",
+                                            text = "${strings.safetyContraindicationsLabel}: ${detail.contraindications}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                     if (!detail.sideEffects.isNullOrBlank()) {
                                         Text(
-                                            text = "${if (isBn) "পার্শ্বপ্রতিক্রিয়া" else "Side effects"}: ${detail.sideEffects}",
+                                            text = "${strings.safetySideEffectsLabel}: ${detail.sideEffects}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )

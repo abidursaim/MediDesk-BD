@@ -27,9 +27,13 @@ import com.example.data.remote.OpenRouterClient
 import com.example.data.remote.RemoteCatalogManifest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
+
+private const val MAX_BACKUP_JSON_CHARS = 10 * 1024 * 1024
 
 sealed class RepoResult<out T> {
     data class Success<T>(val data: T) : RepoResult<T>()
@@ -53,13 +57,19 @@ class MediDeskRepository(
     val disclaimerDismissedFlow: Flow<Boolean> = settingsStore.disclaimerDismissedFlow
 
     val recentMedicinesFlow: Flow<List<CachedMedicineRecord>> =
-        dao.observeRecentMedicines().map { list -> list.mapNotNull { it.toRecord() } }
+        dao.observeRecentMedicines()
+            .map { list -> list.mapNotNull { it.toRecord() } }
+            .flowOn(Dispatchers.IO)
 
     val allMedicinesFlow: Flow<List<CachedMedicineRecord>> =
-        dao.observeAllMedicines().map { list -> list.mapNotNull { it.toRecord() } }
+        dao.observeAllMedicines()
+            .map { list -> list.mapNotNull { it.toRecord() } }
+            .flowOn(Dispatchers.IO)
 
     val bookmarkedMedicinesFlow: Flow<List<CachedMedicineRecord>> =
-        dao.observeBookmarkedMedicines().map { list -> list.mapNotNull { it.toRecord() } }
+        dao.observeBookmarkedMedicines()
+            .map { list -> list.mapNotNull { it.toRecord() } }
+            .flowOn(Dispatchers.IO)
 
     val cachedCountFlow: Flow<Int> = dao.observeCachedMedicineCount()
 
@@ -70,8 +80,6 @@ class MediDeskRepository(
     suspend fun updateThemeMode(mode: ThemeMode) = settingsStore.updateThemeMode(mode)
 
     suspend fun updateLanguage(language: AppLanguage) = settingsStore.updateLanguage(language)
-
-    suspend fun clearApiKey() = settingsStore.clearApiKey()
 
     suspend fun dismissDisclaimer() = settingsStore.dismissDisclaimer()
 
@@ -184,31 +192,16 @@ class MediDeskRepository(
         withContext(Dispatchers.IO) {
             val normalized = normalizeKey(rawQuery)
             if (normalized.length < 2) return@withContext emptyList()
-            val all = dao.getAllMedicines()
-            all.mapNotNull { entity ->
+            val escaped = normalized
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_")
+            val matches = dao.searchLocalMedicines(pattern = "%$escaped%", limit = 50)
+            matches.map { entity ->
                 val detail = runCatching { detailAdapter.fromJson(entity.detailJson) }.getOrNull()
-                    ?: return@mapNotNull null
-                val primaryMatch =
-                    entity.brandName.lowercase().contains(normalized) ||
-                        entity.genericName.lowercase().contains(normalized) ||
-                        entity.therapeuticClass.lowercase().contains(normalized)
-                val altMatch = detail.alternatives.firstOrNull {
-                    it.brandName.lowercase().contains(normalized) ||
-                        it.company.lowercase().contains(normalized)
-                }
-                if (!primaryMatch && altMatch == null) return@mapNotNull null
-
-                val matchedBrand = if (
-                    altMatch != null &&
-                    !entity.brandName.lowercase().contains(normalized) &&
-                    altMatch.brandName.lowercase().contains(normalized)
-                ) {
-                    altMatch
-                } else {
-                    detail.alternatives.firstOrNull {
-                        it.brandName.equals(entity.brandName, ignoreCase = true)
-                    } ?: detail.alternatives.firstOrNull()
-                }
+                val matchedBrand = detail?.alternatives?.firstOrNull {
+                    it.brandName.equals(entity.brandName, ignoreCase = true)
+                } ?: detail?.alternatives?.firstOrNull()
 
                 VariantSuggestion(
                     brandName = entity.brandName,
@@ -225,13 +218,11 @@ class MediDeskRepository(
         withContext(Dispatchers.IO) {
             val exact = dao.getMedicineByKey(variant.cacheKey)
             if (exact != null) return@withContext exact.toRecord()
-            // Also check normalized generic + strength + dosageForm match
-            val all = dao.getAllMedicines()
-            all.firstOrNull {
-                it.brandName.equals(variant.brandName, ignoreCase = true) &&
-                    it.strength.equals(variant.strength, ignoreCase = true) &&
-                    it.dosageForm.equals(variant.dosageForm, ignoreCase = true)
-            }?.toRecord()
+            dao.findMedicineByExactVariant(
+                brandName = variant.brandName.trim(),
+                strength = variant.strength.trim(),
+                dosageForm = variant.dosageForm.trim(),
+            )?.toRecord()
         }
 
     suspend fun loadMedicineDetail(
@@ -357,10 +348,6 @@ class MediDeskRepository(
         dao.touchLastAccessed(cacheKey, System.currentTimeMillis())
     }
 
-    suspend fun toggleBookmark(cacheKey: String, newValue: Boolean) = withContext(Dispatchers.IO) {
-        dao.setBookmark(cacheKey, newValue)
-    }
-
     suspend fun deleteCachedMedicine(cacheKey: String) = withContext(Dispatchers.IO) {
         dao.deleteMedicine(cacheKey)
     }
@@ -407,10 +394,17 @@ class MediDeskRepository(
 
     suspend fun importBackupJson(json: String): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
+            if (json.length > MAX_BACKUP_JSON_CHARS) {
+                throw IllegalArgumentException("Backup file is too large (max 10 MB).")
+            }
             val backup = backupAdapter.fromJson(json)
                 ?: throw IllegalArgumentException("File does not contain valid MediDesk backup data.")
+            if (backup.schemaVersion != 1) {
+                throw IllegalArgumentException("Unsupported backup schema version: ${backup.schemaVersion}.")
+            }
             val medicineEntities = backup.medicines
                 .filter { it.cacheKey.isNotBlank() && (it.detail.searchedBrand.isNotBlank() || it.detail.genericName.isNotBlank()) }
+                .sortedByDescending { it.updatedAt }
                 .map { entry ->
                     CachedMedicineEntity(
                         cacheKey = normalizeKey(entry.cacheKey),
@@ -427,8 +421,10 @@ class MediDeskRepository(
                         webGrounded = entry.webGrounded,
                     )
                 }
+                .distinctBy { it.cacheKey }
             val queryEntities = backup.variantQueries
                 .filter { it.normalizedQuery.isNotBlank() }
+                .sortedByDescending { it.updatedAt }
                 .map { entry ->
                     CachedVariantQueryEntity(
                         normalizedQuery = normalizeKey(entry.normalizedQuery),
@@ -439,6 +435,7 @@ class MediDeskRepository(
                         webGrounded = entry.webGrounded,
                     )
                 }
+                .distinctBy { it.normalizedQuery }
             if (medicineEntities.isNotEmpty()) dao.upsertMedicines(medicineEntities)
             if (queryEntities.isNotEmpty()) dao.upsertVariantQueries(queryEntities)
             medicineEntities.size + queryEntities.size
@@ -460,5 +457,5 @@ class MediDeskRepository(
     }
 
     private fun normalizeKey(input: String): String =
-        input.lowercase().trim().replace(Regex("\\s+"), " ")
+        input.lowercase(Locale.ROOT).trim().replace(Regex("\\s+"), " ")
 }

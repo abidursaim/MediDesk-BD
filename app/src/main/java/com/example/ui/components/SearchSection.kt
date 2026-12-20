@@ -42,6 +42,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,6 +65,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -151,7 +156,14 @@ fun SearchHeaderAndResults(
 ) {
     val semantic = LocalMediDeskColors.current
     val strings = LocalStrings.current
-    val numFmt = NumberFormat.getIntegerInstance(Locale.US)
+    val numFmt = remember(strings.language) {
+        val locale = if (strings.language == AppLanguage.BN) {
+            Locale.forLanguageTag("bn-BD")
+        } else {
+            Locale.US
+        }
+        NumberFormat.getIntegerInstance(locale)
+    }
     val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(searchFocusSignal) {
@@ -207,7 +219,12 @@ fun SearchHeaderAndResults(
                         )
                     }
                     Button(
-                        onClick = { onDownloadUpdate(appUpdateInfo.downloadUrl) },
+                        onClick = {
+                            if (appUpdateInfo.downloadUrl.isNotBlank()) {
+                                onDownloadUpdate(appUpdateInfo.downloadUrl)
+                            }
+                        },
+                        enabled = appUpdateInfo.downloadUrl.isNotBlank(),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.secondary,
                             contentColor = MaterialTheme.colorScheme.onSecondary,
@@ -450,13 +467,19 @@ fun SearchHeaderAndResults(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 examples.forEach { sample ->
+                    val sanitizedTag = remember(sample) {
+                        sample.lowercase(Locale.ROOT)
+                            .replace(Regex("[^a-z0-9]+"), "_")
+                            .trim('_')
+                            .ifEmpty { sample.hashCode().toUInt().toString(16) }
+                    }
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
                         shape = RoundedCornerShape(999.dp),
                         border = BorderStroke(1.dp, semantic.cardBorder),
                         modifier = Modifier
                             .clickable { onSubmitSearch(sample, false) }
-                            .testTag("quick_chip_${sample.lowercase().replace(" ", "_")}"),
+                            .testTag("quick_chip_$sanitizedTag"),
                     ) {
                         Box(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -992,47 +1015,45 @@ private fun ModeChip(
     enabled: Boolean = true,
     locked: Boolean = false,
 ) {
-    val bgColor = when {
-        !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-        selected -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.surfaceVariant
-    }
-    val fgColor = when {
-        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.48f)
-        selected -> MaterialTheme.colorScheme.onPrimary
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    Surface(
+    FilterChip(
+        selected = selected,
         onClick = onClick,
         enabled = enabled,
-        color = bgColor,
         shape = RoundedCornerShape(999.dp),
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .testTag(testTag),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            if (locked) {
+        leadingIcon = if (locked) {
+            {
                 Icon(
                     imageVector = Icons.Rounded.Lock,
                     contentDescription = null,
-                    tint = fgColor,
-                    modifier = Modifier.size(13.dp),
+                    modifier = Modifier.size(14.dp),
                 )
             }
+        } else {
+            null
+        },
+        label = {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = fgColor,
                 maxLines = 1,
             )
-        }
-    }
+        },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.48f),
+            disabledLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.48f),
+        ),
+        border = null,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .semantics { role = Role.RadioButton }
+            .testTag(testTag),
+    )
 }
 
 @Composable

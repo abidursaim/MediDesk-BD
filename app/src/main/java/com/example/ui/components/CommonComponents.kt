@@ -184,7 +184,11 @@ fun MediDeskTopBar(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Settings,
-                            contentDescription = strings.actionSettings,
+                            contentDescription = if (!hasApiKey) {
+                                "${strings.actionSettings}. ${strings.aiLockedNote}"
+                            } else {
+                                strings.actionSettings
+                            },
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -299,7 +303,7 @@ fun ErrorBanner(
                         onClick = onOpenSettings,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = fgColor,
-                            contentColor = Color.White,
+                            contentColor = bgColor,
                         ),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.testTag("error_open_settings_button"),
@@ -493,7 +497,7 @@ fun DisclaimerFooter(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = strings.settingsClose,
+                            contentDescription = strings.actionDismissDisclaimer,
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(15.dp),
                         )

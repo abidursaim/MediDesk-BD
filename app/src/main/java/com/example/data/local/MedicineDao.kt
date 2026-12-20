@@ -27,6 +27,33 @@ interface MedicineDao {
     @Query("SELECT * FROM cached_medicines WHERE cacheKey = :cacheKey LIMIT 1")
     suspend fun getMedicineByKey(cacheKey: String): CachedMedicineEntity?
 
+    @Query(
+        """
+        SELECT * FROM cached_medicines
+        WHERE LOWER(brandName) LIKE :pattern ESCAPE '\'
+           OR LOWER(genericName) LIKE :pattern ESCAPE '\'
+           OR LOWER(therapeuticClass) LIKE :pattern ESCAPE '\'
+        ORDER BY lastAccessedAt DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun searchLocalMedicines(pattern: String, limit: Int = 50): List<CachedMedicineEntity>
+
+    @Query(
+        """
+        SELECT * FROM cached_medicines
+        WHERE LOWER(brandName) = LOWER(:brandName)
+          AND LOWER(strength) = LOWER(:strength)
+          AND LOWER(dosageForm) = LOWER(:dosageForm)
+        LIMIT 1
+        """,
+    )
+    suspend fun findMedicineByExactVariant(
+        brandName: String,
+        strength: String,
+        dosageForm: String,
+    ): CachedMedicineEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMedicine(entity: CachedMedicineEntity)
 

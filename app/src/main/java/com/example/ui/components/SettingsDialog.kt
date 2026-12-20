@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -65,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -83,6 +85,8 @@ import com.example.data.model.ThemeMode
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalMediDeskColors
+
+private val GITHUB_REPO_REGEX = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 @Composable
 fun SettingsDialog(
@@ -107,26 +111,28 @@ fun SettingsDialog(
     val semantic = LocalMediDeskColors.current
     val strings = LocalStrings.current
 
-    var apiKey by remember(initialSettings) { mutableStateOf(initialSettings.apiKey) }
+    var apiKey by remember { mutableStateOf(initialSettings.apiKey) }
     var showApiKey by remember { mutableStateOf(false) }
-    var selectedPreset by remember(initialSettings) { mutableStateOf(initialSettings.selectedModelPreset) }
-    var useCustomModel by remember(initialSettings) { mutableStateOf(initialSettings.useCustomModel) }
-    var customModelId by remember(initialSettings) { mutableStateOf(initialSettings.customModelId) }
+    var selectedPreset by remember { mutableStateOf(initialSettings.selectedModelPreset) }
+    var useCustomModel by remember { mutableStateOf(initialSettings.useCustomModel) }
+    var customModelId by remember { mutableStateOf(initialSettings.customModelId) }
+    var customModelError by remember { mutableStateOf<String?>(null) }
     var modelSearchQuery by remember { mutableStateOf("") }
     var modelFilterTab by remember { mutableStateOf("all") } // "all" | "recommended" | "free"
-    var webSearchEnabled by remember(initialSettings) { mutableStateOf(initialSettings.webSearchEnabled) }
-    var themeMode by remember(initialSettings) { mutableStateOf(initialSettings.themeMode) }
-    var language by remember(initialSettings) { mutableStateOf(initialSettings.language) }
-    var fontScale by remember(initialSettings) { mutableStateOf(initialSettings.fontScale) }
+    var webSearchEnabled by remember { mutableStateOf(initialSettings.webSearchEnabled) }
+    var themeMode by remember { mutableStateOf(initialSettings.themeMode) }
+    var language by remember { mutableStateOf(initialSettings.language) }
+    var fontScale by remember { mutableStateOf(initialSettings.fontScale) }
 
-    var autoCheckAppUpdates by remember(initialSettings) { mutableStateOf(initialSettings.autoCheckAppUpdates) }
-    var autoUpdateDatabase by remember(initialSettings) { mutableStateOf(initialSettings.autoUpdateDatabase) }
-    var autoUpdateAiModels by remember(initialSettings) { mutableStateOf(initialSettings.autoUpdateAiModels) }
-    var githubRepo by remember(initialSettings) { mutableStateOf(initialSettings.githubRepo) }
+    var autoCheckAppUpdates by remember { mutableStateOf(initialSettings.autoCheckAppUpdates) }
+    var autoUpdateDatabase by remember { mutableStateOf(initialSettings.autoUpdateDatabase) }
+    var autoUpdateAiModels by remember { mutableStateOf(initialSettings.autoUpdateAiModels) }
+    var githubRepo by remember { mutableStateOf(initialSettings.githubRepo) }
+    var githubRepoError by remember { mutableStateOf<String?>(null) }
 
-    var showPrices by remember(initialSettings) { mutableStateOf(initialSettings.showPrices) }
-    var showSafetyNotes by remember(initialSettings) { mutableStateOf(initialSettings.showSafetyNotes) }
-    var saveHistory by remember(initialSettings) { mutableStateOf(initialSettings.saveHistory) }
+    var showPrices by remember { mutableStateOf(initialSettings.showPrices) }
+    var showSafetyNotes by remember { mutableStateOf(initialSettings.showSafetyNotes) }
+    var saveHistory by remember { mutableStateOf(initialSettings.saveHistory) }
 
     var confirmClearCache by remember { mutableStateOf(false) }
 
@@ -319,7 +325,7 @@ fun SettingsDialog(
                                 ) {
                                     Icon(
                                         imageVector = if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                        contentDescription = if (showApiKey) "Hide key" else "Show key",
+                                        contentDescription = if (showApiKey) strings.settingsHideKey else strings.settingsShowKey,
                                     )
                                 }
                             },
@@ -557,6 +563,7 @@ fun SettingsDialog(
                                             onClick = {
                                                 useCustomModel = true
                                                 customModelId = modelSearchQuery.trim()
+                                                customModelError = null
                                             },
                                             enabled = hasEnteredKey,
                                             shape = RoundedCornerShape(10.dp),
@@ -584,6 +591,7 @@ fun SettingsDialog(
                                                 .clickable(enabled = hasEnteredKey) {
                                                     useCustomModel = false
                                                     selectedPreset = preset.id
+                                                    customModelError = null
                                                 }
                                                 .padding(horizontal = 8.dp, vertical = 6.dp)
                                                 .testTag("model_preset_${preset.id.replace('/', '_').replace(':', '_')}"),
@@ -595,6 +603,7 @@ fun SettingsDialog(
                                                 onClick = {
                                                     useCustomModel = false
                                                     selectedPreset = preset.id
+                                                    customModelError = null
                                                 },
                                             )
                                             Column(modifier = Modifier.weight(1f)) {
@@ -634,7 +643,10 @@ fun SettingsDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable(enabled = hasEnteredKey) { useCustomModel = !useCustomModel }
+                                .clickable(enabled = hasEnteredKey) {
+                                    useCustomModel = !useCustomModel
+                                    customModelError = null
+                                }
                                 .padding(vertical = 2.dp)
                                 .testTag("model_preset_custom"),
                             verticalAlignment = Alignment.CenterVertically,
@@ -642,7 +654,10 @@ fun SettingsDialog(
                             RadioButton(
                                 selected = useCustomModel,
                                 enabled = hasEnteredKey,
-                                onClick = { useCustomModel = true },
+                                onClick = {
+                                    useCustomModel = true
+                                    customModelError = null
+                                },
                             )
                             Text(
                                 text = strings.settingsCustomModelLabel,
@@ -658,8 +673,13 @@ fun SettingsDialog(
                         if (useCustomModel) {
                             OutlinedTextField(
                                 value = customModelId,
-                                onValueChange = { customModelId = it },
+                                onValueChange = {
+                                    customModelId = it
+                                    customModelError = null
+                                },
                                 enabled = hasEnteredKey,
+                                isError = customModelError != null,
+                                supportingText = customModelError?.let { err -> { Text(err) } },
                                 placeholder = { Text("anthropic/claude-3.5-haiku") },
                                 singleLine = true,
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(
@@ -680,8 +700,14 @@ fun SettingsDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable(enabled = hasEnteredKey) { webSearchEnabled = !webSearchEnabled }
-                                    .padding(14.dp),
+                                    .toggleable(
+                                        value = webSearchEnabled,
+                                        enabled = hasEnteredKey,
+                                        role = Role.Switch,
+                                        onValueChange = { webSearchEnabled = it },
+                                    )
+                                    .padding(14.dp)
+                                    .testTag("settings_web_grounding_switch"),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
@@ -707,8 +733,7 @@ fun SettingsDialog(
                                 Switch(
                                     checked = webSearchEnabled,
                                     enabled = hasEnteredKey,
-                                    onCheckedChange = { webSearchEnabled = it },
-                                    modifier = Modifier.testTag("settings_web_grounding_switch"),
+                                    onCheckedChange = null,
                                 )
                             }
                         }
@@ -762,8 +787,13 @@ fun SettingsDialog(
 
                         OutlinedTextField(
                             value = githubRepo,
-                            onValueChange = { githubRepo = it },
+                            onValueChange = {
+                                githubRepo = it
+                                githubRepoError = null
+                            },
                             label = { Text(strings.settingsGithubRepoLabel) },
+                            isError = githubRepoError != null,
+                            supportingText = githubRepoError?.let { err -> { Text(err) } },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
                                 fontFamily = JetBrainsMonoFamily,
@@ -779,7 +809,15 @@ fun SettingsDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             OutlinedButton(
-                                onClick = { onCheckAppUpdateNow(githubRepo) },
+                                onClick = {
+                                    val trimmedRepo = githubRepo.trim()
+                                    if (!GITHUB_REPO_REGEX.matches(trimmedRepo)) {
+                                        githubRepoError = strings.settingsGithubRepoError
+                                    } else {
+                                        githubRepoError = null
+                                        onCheckAppUpdateNow(trimmedRepo)
+                                    }
+                                },
                                 enabled = !isCheckingAppUpdate,
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
@@ -808,7 +846,15 @@ fun SettingsDialog(
                                 )
                             }
                             OutlinedButton(
-                                onClick = { onSyncDbNow(githubRepo) },
+                                onClick = {
+                                    val trimmedRepo = githubRepo.trim()
+                                    if (!GITHUB_REPO_REGEX.matches(trimmedRepo)) {
+                                        githubRepoError = strings.settingsGithubRepoError
+                                    } else {
+                                        githubRepoError = null
+                                        onSyncDbNow(trimmedRepo)
+                                    }
+                                },
                                 enabled = !isSyncingDb,
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
@@ -923,7 +969,11 @@ fun SettingsDialog(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(strings.settingsExportJson)
+                                Text(
+                                    text = strings.settingsExportJson,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                             OutlinedButton(
                                 onClick = onImportJson,
@@ -938,7 +988,11 @@ fun SettingsDialog(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(strings.settingsImportJson)
+                                Text(
+                                    text = strings.settingsImportJson,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
 
@@ -1018,19 +1072,32 @@ fun SettingsDialog(
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         onClick = {
+                            val trimmedCustomModel = customModelId.trim()
+                            val trimmedRepo = githubRepo.trim()
+                            val hasCustomError = useCustomModel && hasEnteredKey && trimmedCustomModel.isBlank()
+                            val hasRepoError = trimmedRepo.isNotBlank() && !GITHUB_REPO_REGEX.matches(trimmedRepo)
+                            if (hasCustomError) {
+                                customModelError = strings.settingsCustomModelError
+                            }
+                            if (hasRepoError) {
+                                githubRepoError = strings.settingsGithubRepoError
+                            }
+                            if (hasCustomError || hasRepoError) {
+                                return@Button
+                            }
                             onSave(
                                 AppSettings(
                                     apiKey = apiKey.trim(),
                                     selectedModelPreset = selectedPreset,
                                     useCustomModel = useCustomModel,
-                                    customModelId = customModelId.trim(),
+                                    customModelId = trimmedCustomModel,
                                     webSearchEnabled = webSearchEnabled,
                                     themeMode = themeMode,
                                     language = language,
                                     autoCheckAppUpdates = autoCheckAppUpdates,
                                     autoUpdateDatabase = autoUpdateDatabase,
                                     autoUpdateAiModels = autoUpdateAiModels,
-                                    githubRepo = githubRepo.trim().ifBlank { "abidursaim/MediDesk-BD" },
+                                    githubRepo = trimmedRepo.ifBlank { "abidursaim/MediDesk-BD" },
                                     showPrices = showPrices,
                                     showSafetyNotes = showSafetyNotes,
                                     saveHistory = saveHistory,
@@ -1087,8 +1154,14 @@ private fun SettingSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = enabled) { onCheckedChange(!checked) }
-            .padding(vertical = 4.dp),
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
+            .padding(vertical = 4.dp)
+            .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -1110,8 +1183,7 @@ private fun SettingSwitchRow(
         Switch(
             checked = checked,
             enabled = enabled,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.testTag(testTag),
+            onCheckedChange = null,
         )
     }
 }

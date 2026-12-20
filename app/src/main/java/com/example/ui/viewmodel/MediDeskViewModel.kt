@@ -28,6 +28,10 @@ import com.example.data.remote.ApiResult
 import com.example.data.remote.AppUpdateCheckResult
 import com.example.data.repository.MediDeskRepository
 import com.example.data.repository.RepoResult
+import com.example.ui.i18n.BengaliStrings
+import com.example.ui.i18n.EnglishStrings
+import com.example.ui.i18n.MediDeskStrings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -320,10 +324,13 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun activeStrings(): MediDeskStrings =
+        if (settingsState.value.language == AppLanguage.BN) BengaliStrings else EnglishStrings
+
     fun selectDashboardAction(mode: SearchMode) {
         if (mode == SearchMode.AI_SEARCH && !settingsState.value.hasApiKey) {
             _settingsDialogVisible.value = true
-            _toastEvents.tryEmit("Add your OpenRouter API key to unlock Search via AI.")
+            _toastEvents.tryEmit(activeStrings().toastUnlockAiSearch)
             return
         }
         debounceJob?.cancel()
@@ -346,7 +353,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     fun openChatbot() {
         if (!settingsState.value.hasApiKey) {
             _settingsDialogVisible.value = true
-            _toastEvents.tryEmit("Add your OpenRouter API key to unlock AI Chatbot.")
+            _toastEvents.tryEmit(activeStrings().toastUnlockAiChatbot)
             return
         }
         _detailState.value = DetailUiState.None
@@ -354,19 +361,30 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun closeChatbot() {
+        val wasSending = _isChatSending.value
         chatJob?.cancel()
+        chatJob = null
         _isChatSending.value = false
         _isChatbotOpen.value = false
+        if (wasSending && _chatMessages.value.lastOrNull()?.isUser == true) {
+            _chatError.value = LookupError.Network(activeStrings().chatbotCancelledError)
+        }
     }
 
     fun clearChatHistory() {
         chatJob?.cancel()
+        chatJob = null
         _isChatSending.value = false
         _chatError.value = null
         _chatMessages.value = emptyList()
     }
 
-    fun sendChatMessage(rawPrompt: String) {
+    fun retryLastMessage() {
+        val lastUser = _chatMessages.value.lastOrNull { it.isUser } ?: return
+        sendChatMessage(lastUser.text, appendUserMessage = false)
+    }
+
+    fun sendChatMessage(rawPrompt: String, appendUserMessage: Boolean = true) {
         val text = rawPrompt.trim()
         if (text.isEmpty() || _isChatSending.value) return
         val settings = settingsState.value
@@ -375,35 +393,44 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             return
         }
 
-        val historySnapshot = _chatMessages.value
-        val userMsg = AiChatMessage(
-            id = UUID.randomUUID().toString(),
-            isUser = true,
-            text = text,
-        )
-        _chatMessages.value = historySnapshot + userMsg
+        val currentMessages = _chatMessages.value
+        val historySnapshot = if (appendUserMessage) {
+            val userMsg = AiChatMessage(
+                id = UUID.randomUUID().toString(),
+                isUser = true,
+                text = text,
+            )
+            _chatMessages.value = currentMessages + userMsg
+            currentMessages
+        } else {
+            val lastUserIdx = currentMessages.indexOfLast { it.isUser }
+            if (lastUserIdx >= 0) currentMessages.subList(0, lastUserIdx) else currentMessages
+        }
         _chatError.value = null
         _isChatSending.value = true
 
         chatJob?.cancel()
         chatJob = viewModelScope.launch {
-            when (val res = repository.sendChatMessage(historySnapshot, text, settings)) {
-                is ApiResult.Success -> {
-                    val botMsg = AiChatMessage(
-                        id = UUID.randomUUID().toString(),
-                        isUser = false,
-                        text = res.data.summary,
-                        structured = res.data,
-                        modelUsed = res.modelUsed,
-                        webGrounded = res.webGrounded,
-                    )
-                    _chatMessages.update { it + botMsg }
+            try {
+                when (val res = repository.sendChatMessage(historySnapshot, text, settings)) {
+                    is ApiResult.Success -> {
+                        val botMsg = AiChatMessage(
+                            id = UUID.randomUUID().toString(),
+                            isUser = false,
+                            text = res.data.summary,
+                            structured = res.data,
+                            modelUsed = res.modelUsed,
+                            webGrounded = res.webGrounded,
+                        )
+                        _chatMessages.update { it + botMsg }
+                    }
+                    is ApiResult.Failure -> {
+                        _chatError.value = res.error
+                    }
                 }
-                is ApiResult.Failure -> {
-                    _chatError.value = res.error
-                }
+            } finally {
+                _isChatSending.value = false
             }
-            _isChatSending.value = false
         }
     }
 
@@ -475,6 +502,8 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
                         loadedFromCache = true,
                     ),
                 )
+            } else {
+                _variantState.value = VariantSearchUiState.Idle
             }
         }
     }
@@ -709,7 +738,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
                         fromGenericSearch = fromGeneric,
                     )
                     if (forceRefresh) {
-                        _toastEvents.tryEmit("Updated from AI and saved locally.")
+                        _toastEvents.tryEmit(activeStrings().toastUpdatedFromAi)
                     }
                 }
                 is RepoResult.Error -> {
@@ -780,7 +809,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
                         record = res.data,
                         fromGenericSearch = lastOpenedFromGeneric,
                     )
-                    _toastEvents.tryEmit("Refreshed from OpenRouter AI.")
+                    _toastEvents.tryEmit(activeStrings().toastRefreshedFromAi)
                 }
                 is RepoResult.Error -> {
                     if (current is DetailUiState.Success) {
@@ -817,17 +846,33 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun toggleBookmark(record: CachedMedicineRecord) {
-        val newValue = !record.isBookmarked
-        viewModelScope.launch {
-            repository.setOrSaveBookmark(record, newValue)
-            _detailState.update { state ->
-                if (state is DetailUiState.Success && state.record.cacheKey == record.cacheKey) {
-                    state.copy(record = state.record.copy(isBookmarked = newValue))
-                } else {
-                    state
-                }
+        val previousValue = record.isBookmarked
+        val newValue = !previousValue
+        _detailState.update { state ->
+            if (state is DetailUiState.Success && state.record.cacheKey == record.cacheKey) {
+                state.copy(record = state.record.copy(isBookmarked = newValue))
+            } else {
+                state
             }
-            _toastEvents.tryEmit(if (newValue) "Saved to bookmarks" else "Removed from bookmarks")
+        }
+        viewModelScope.launch {
+            try {
+                repository.setOrSaveBookmark(record, newValue)
+                _toastEvents.tryEmit(
+                    if (newValue) activeStrings().toastBookmarkSaved else activeStrings().toastBookmarkRemoved,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _detailState.update { state ->
+                    if (state is DetailUiState.Success && state.record.cacheKey == record.cacheKey) {
+                        state.copy(record = state.record.copy(isBookmarked = previousValue))
+                    } else {
+                        state
+                    }
+                }
+                _toastEvents.tryEmit(activeStrings().toastBookmarkFailed)
+            }
         }
     }
 
@@ -838,7 +883,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             if (current is DetailUiState.Success && current.record.cacheKey == cacheKey) {
                 _detailState.value = DetailUiState.None
             }
-            _toastEvents.tryEmit("Removed from saved list.")
+            _toastEvents.tryEmit(activeStrings().toastRemovedFromSaved)
         }
     }
 
@@ -846,7 +891,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val stats = catalogDb.getStats()
             _catalogStats.value = stats
-            _toastEvents.tryEmit("Offline database ready: ${stats.brandCount} brands (${stats.genericCount} generics).")
+            _toastEvents.tryEmit(activeStrings().toastOfflineDbReady(stats.brandCount, stats.genericCount))
         }
     }
 
@@ -859,13 +904,13 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
                 is AppUpdateCheckResult.Success -> {
                     _appUpdateInfo.value = res.info
                     if (res.info.hasUpdate) {
-                        _toastEvents.tryEmit("New update available: ${res.info.latestTag}")
+                        _toastEvents.tryEmit(activeStrings().toastAppUpdateAvailable(res.info.latestTag))
                     } else {
-                        _toastEvents.tryEmit("You are on the latest version (v${BuildConfig.VERSION_NAME}).")
+                        _toastEvents.tryEmit(activeStrings().toastAppUpToDate(BuildConfig.VERSION_NAME))
                     }
                 }
                 is AppUpdateCheckResult.Error -> {
-                    _toastEvents.tryEmit("Update check: ${res.message}")
+                    _toastEvents.tryEmit(activeStrings().toastUpdateCheckFailed(res.message))
                 }
             }
             _isCheckingAppUpdate.value = false
@@ -893,7 +938,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             repository.markDbChecked("v${BuildConfig.VERSION_NAME} (${stats.brandCount} brands)")
             _isSyncingDb.value = false
             if (!silent) {
-                _toastEvents.tryEmit("Offline catalog is up to date (${stats.brandCount} brands verified).")
+                _toastEvents.tryEmit(activeStrings().toastCatalogUpToDate(stats.brandCount))
             }
             return
         }
@@ -902,7 +947,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         if (manifest.version == currentMeta.remoteDbVersion) {
             _isSyncingDb.value = false
             if (!silent) {
-                _toastEvents.tryEmit("Database is already at ${manifest.version}.")
+                _toastEvents.tryEmit(activeStrings().toastDatabaseAlreadyAtVersion(manifest.version))
             }
             return
         }
@@ -917,11 +962,11 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             _catalogStats.value = stats
             repository.markDbChecked(manifest.version)
             if (!silent) {
-                _toastEvents.tryEmit("Database updated to ${manifest.version} (${stats.brandCount} brands).")
+                _toastEvents.tryEmit(activeStrings().toastDatabaseUpdated(manifest.version, stats.brandCount))
             }
         } else {
             if (!silent) {
-                _toastEvents.tryEmit("Verified local database (${_catalogStats.value.brandCount} brands); remote package skipped.")
+                _toastEvents.tryEmit(activeStrings().toastDatabaseVerifiedSkipped(_catalogStats.value.brandCount))
             }
         }
         _isSyncingDb.value = false
@@ -933,10 +978,10 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             _isUpdatingAi.value = true
             repository.syncAiModels()
                 .onSuccess { list ->
-                    _toastEvents.tryEmit("AI models updated (${list.size} presets active).")
+                    _toastEvents.tryEmit(activeStrings().toastAiModelsUpdated(list.size))
                 }
                 .onFailure { err ->
-                    _toastEvents.tryEmit("AI update failed: ${err.message ?: "Network error"}")
+                    _toastEvents.tryEmit(activeStrings().toastAiUpdateFailed(err.message ?: "Network error"))
                 }
             _isUpdatingAi.value = false
         }
@@ -955,6 +1000,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun saveSettings(updated: AppSettings) {
+        val hadApiKey = settingsState.value.hasApiKey
         viewModelScope.launch {
             repository.saveSettings(updated)
             if (!updated.hasApiKey) {
@@ -965,11 +1011,12 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
                 if (_isChatbotOpen.value) {
                     closeChatbot()
                 }
-            } else if (updated.autoUpdateAiModels && !settingsState.value.hasApiKey) {
+            } else if (updated.autoUpdateAiModels && !hadApiKey && updated.hasApiKey) {
                 updateAiModelsNow()
             }
             _settingsDialogVisible.value = false
-            _toastEvents.tryEmit("Settings saved.")
+            val targetStrings = if (updated.language == AppLanguage.BN) BengaliStrings else EnglishStrings
+            _toastEvents.tryEmit(targetStrings.toastSettingsSaved)
         }
     }
 
@@ -992,7 +1039,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             repository.clearAllCache()
             _variantState.value = VariantSearchUiState.Idle
             _detailState.value = DetailUiState.None
-            _toastEvents.tryEmit("Saved cache cleared (built-in 51k database intact).")
+            _toastEvents.tryEmit(activeStrings().toastCacheCleared(_catalogStats.value.brandCount))
         }
     }
 
@@ -1001,8 +1048,8 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     fun importBackupJson(json: String) {
         viewModelScope.launch {
             repository.importBackupJson(json)
-                .onSuccess { count -> _toastEvents.tryEmit("Imported $count records.") }
-                .onFailure { err -> _toastEvents.tryEmit("Import failed: ${err.message ?: "Invalid JSON"}") }
+                .onSuccess { count -> _toastEvents.tryEmit(activeStrings().toastImportSuccess(count)) }
+                .onFailure { err -> _toastEvents.tryEmit(activeStrings().toastImportFailed(err.message ?: "Invalid JSON")) }
         }
     }
 
