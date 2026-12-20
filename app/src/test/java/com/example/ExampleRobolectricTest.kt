@@ -12,6 +12,8 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.OfflineCatalogDatabase
+import com.example.data.local.SettingsStore
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -49,12 +51,39 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `footer disclaimer is removable via top-right cross button`() {
-        composeRule.waitForIdle()
+    fun `footer disclaimer is one-time and persists dismissed across screens and settings`() {
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("disclaimer_footer").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("disclaimer_footer").assertIsDisplayed()
+        composeRule.onAllNodesWithText("For pharmacy reference only", substring = true)[0].assertIsDisplayed()
         composeRule.onNodeWithTag("dismiss_disclaimer_button").assertIsDisplayed().performClick()
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule.onAllNodesWithTag("disclaimer_footer").fetchSemanticsNodes().isEmpty()
+        }
+        assertEquals(0, composeRule.onAllNodesWithTag("disclaimer_footer").fetchSemanticsNodes().size)
+        val persisted = runBlocking {
+            SettingsStore(ApplicationProvider.getApplicationContext()).disclaimerDismissedFlow.first()
+        }
+        assertTrue("Expected disclaimer_dismissed to persist as true", persisted)
+
+        // Saving settings must not bring the one-time disclaimer back
+        composeRule.onNodeWithTag("settings_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_save_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("disclaimer_footer").fetchSemanticsNodes().size)
+
+        // Opening Brand -> Detail screen also stays clear of the dismissed disclaimer
+        composeRule.onNodeWithTag("big_btn_brand_search").performClick()
+        composeRule.onNodeWithTag("medicine_search_input").performTextInput("Monas")
+        composeRule.onNodeWithTag("medicine_search_submit_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("variant_card_0").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("variant_card_0").performClick()
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("medicine_detail_dashboard").fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(0, composeRule.onAllNodesWithTag("disclaimer_footer").fetchSemanticsNodes().size)
     }

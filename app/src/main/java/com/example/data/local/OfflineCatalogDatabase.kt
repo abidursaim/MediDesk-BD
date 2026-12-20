@@ -227,9 +227,24 @@ class OfflineCatalogDatabase(private val context: Context) {
             database = null
             val target = context.getDatabasePath(DB_NAME)
             target.parentFile?.mkdirs()
-            if (target.exists() && !target.delete()) return@withLock false
-            val swapped = downloadedTempFile.renameTo(target)
+            val stagedFile = File(target.parentFile, "$DB_NAME.new")
+            val copiedOk = downloadedTempFile.renameTo(stagedFile) || runCatching {
+                downloadedTempFile.copyTo(stagedFile, overwrite = true)
+                true
+            }.getOrDefault(false)
+            if (!copiedOk) {
+                stagedFile.delete()
+                copyAssetToDatabase(target)
+                return@withLock false
+            }
+            if (target.exists() && !target.delete()) {
+                stagedFile.delete()
+                copyAssetToDatabase(target)
+                return@withLock false
+            }
+            val swapped = stagedFile.renameTo(target)
             if (!swapped) {
+                stagedFile.delete()
                 copyAssetToDatabase(target)
                 return@withLock false
             }

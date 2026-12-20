@@ -27,7 +27,7 @@ data class SyncMetadata(
     val lastAppUpdateCheckAt: Long = 0L,
     val lastDbUpdateCheckAt: Long = 0L,
     val lastAiModelUpdateAt: Long = 0L,
-    val remoteDbVersion: String = "v1.1.0 (Bundled 51k)",
+    val remoteDbVersion: String = "Bundled 51k DB",
 )
 
 class SettingsStore(private val context: Context) {
@@ -58,6 +58,7 @@ class SettingsStore(private val context: Context) {
         val LAST_DB_CHECK_AT = longPreferencesKey("last_db_check_at")
         val LAST_AI_UPDATE_AT = longPreferencesKey("last_ai_update_at")
         val REMOTE_DB_VERSION = stringPreferencesKey("remote_db_version")
+        val DISCLAIMER_DISMISSED = booleanPreferencesKey("disclaimer_dismissed")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -102,8 +103,12 @@ class SettingsStore(private val context: Context) {
             lastAppUpdateCheckAt = prefs[Keys.LAST_APP_CHECK_AT] ?: 0L,
             lastDbUpdateCheckAt = prefs[Keys.LAST_DB_CHECK_AT] ?: 0L,
             lastAiModelUpdateAt = prefs[Keys.LAST_AI_UPDATE_AT] ?: 0L,
-            remoteDbVersion = prefs[Keys.REMOTE_DB_VERSION] ?: "v1.1.0 (Bundled 51k)",
+            remoteDbVersion = prefs[Keys.REMOTE_DB_VERSION] ?: "Bundled 51k DB",
         )
+    }
+
+    val disclaimerDismissedFlow: Flow<Boolean> = context.settingsDataStore.data.map { prefs ->
+        prefs[Keys.DISCLAIMER_DISMISSED] ?: false
     }
 
     suspend fun getSyncMetadata(): SyncMetadata = syncMetadataFlow.first()
@@ -165,6 +170,12 @@ class SettingsStore(private val context: Context) {
     suspend fun clearApiKey() {
         context.settingsDataStore.edit { prefs ->
             prefs.remove(Keys.API_KEY)
+        }
+    }
+
+    suspend fun dismissDisclaimer() {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.DISCLAIMER_DISMISSED] = true
         }
     }
 }

@@ -1,6 +1,6 @@
-# Contributing to MediDesk BD
+# Contributing to MediDesk
 
-Thank you for helping keep **MediDesk BD** accurate and useful for Bangladeshi pharmacies!
+Thank you for helping keep **MediDesk** accurate and useful for Bangladeshi pharmacies!
 
 ## Contributing Offline Medicine Data
 

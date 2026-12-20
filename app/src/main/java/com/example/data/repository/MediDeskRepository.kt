@@ -50,6 +50,7 @@ class MediDeskRepository(
     val settingsFlow: Flow<AppSettings> = settingsStore.settingsFlow
     val modelPresetsFlow: Flow<List<ModelPreset>> = settingsStore.modelPresetsFlow
     val syncMetadataFlow: Flow<SyncMetadata> = settingsStore.syncMetadataFlow
+    val disclaimerDismissedFlow: Flow<Boolean> = settingsStore.disclaimerDismissedFlow
 
     val recentMedicinesFlow: Flow<List<CachedMedicineRecord>> =
         dao.observeRecentMedicines().map { list -> list.mapNotNull { it.toRecord() } }
@@ -71,6 +72,8 @@ class MediDeskRepository(
     suspend fun updateLanguage(language: AppLanguage) = settingsStore.updateLanguage(language)
 
     suspend fun clearApiKey() = settingsStore.clearApiKey()
+
+    suspend fun dismissDisclaimer() = settingsStore.dismissDisclaimer()
 
     suspend fun searchWithAi(
         query: String,

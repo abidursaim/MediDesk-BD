@@ -54,7 +54,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,8 +77,10 @@ import com.example.ui.i18n.LocalStrings
 import com.example.ui.theme.BookmarkGold
 import com.example.ui.theme.LocalMediDeskColors
 import com.example.ui.theme.MediDeskTheme
+import com.example.ui.viewmodel.AiSearchUiState
 import com.example.ui.viewmodel.DetailUiState
 import com.example.ui.viewmodel.MediDeskViewModel
+import com.example.ui.viewmodel.VariantSearchUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -110,7 +111,6 @@ fun MediDeskApp(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var aboutDialogVisible by remember { mutableStateOf(false) }
-    var showDisclaimerFooter by rememberSaveable { mutableStateOf(true) }
 
     LaunchedEffect(viewModel) {
         viewModel.toastEvents.collect { msg ->
@@ -167,7 +167,11 @@ fun MediDeskApp(
         uiState.isChatbotOpen -> ActiveDestination.CHATBOT
         else -> ActiveDestination.DASHBOARD
     }
-    val hasActiveSubSearch = destination == ActiveDestination.DASHBOARD && uiState.searchQuery.isNotBlank()
+    val hasActiveSubSearch = destination == ActiveDestination.DASHBOARD && (
+        uiState.searchQuery.isNotBlank() ||
+            uiState.variantState !is VariantSearchUiState.Idle ||
+            uiState.aiSearchState !is AiSearchUiState.Idle
+        )
 
     BackHandler(enabled = destination != ActiveDestination.DASHBOARD || hasActiveSubSearch) {
         when {
@@ -211,11 +215,11 @@ fun MediDeskApp(
                 },
                 bottomBar = {
                     AnimatedVisibility(
-                        visible = showDisclaimerFooter,
+                        visible = uiState.disclaimerDismissed == false,
                         exit = fadeOut() + shrinkVertically(),
                     ) {
                         DisclaimerFooter(
-                            onDismiss = { showDisclaimerFooter = false },
+                            onDismiss = { viewModel.dismissDisclaimer() },
                         )
                     }
                 },

@@ -49,10 +49,10 @@ jobs:
           APP_VERSION=$(sed -nE 's/.*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)
           APP_CODE=$(sed -nE 's/.*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' app/build.gradle.kts | head -n 1)
           if [ -z "$APP_VERSION" ]; then
-            APP_VERSION="1.3.0"
+            APP_VERSION="1.4.0"
           fi
           if [ -z "$APP_CODE" ]; then
-            APP_CODE="3"
+            APP_CODE="4"
           fi
           TAG_VERSION="v${APP_VERSION#v}"
           echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
@@ -227,7 +227,7 @@ jobs:
             - Built-in offline medicine catalog (51,145+ brands, 2,688 generics, 526 companies) with one-tap **Update DB** button on the Dashboard
             - Brand Search prioritizes large **Brand Name** then **Generic Name**; Generic Search shows large **Generic Name** with **Medicine List** only
             - Guided **Search via AI** & **AI Chatbot** (unlocked after adding an OpenRouter API key) following **1. Normal Medicine Usage (Common Brands) → 2. Intense Medicines → 3. Brief Dosage**
-            - Price tags (`৳`) enabled by default with toggle in Settings + English & Bengali (`বাংলা`) UI
+            - Price tags (`৳`) enabled by default with Settings toggle, **About & Developer** section, persistent one-time footer disclaimer dismissal, and English & Bengali (`বাংলা`) UI
           generate_release_notes: true
           make_latest: "true"
           prerelease: false

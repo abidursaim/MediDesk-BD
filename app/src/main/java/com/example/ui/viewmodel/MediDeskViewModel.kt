@@ -98,6 +98,7 @@ data class MediDeskUiState(
     val settingsDialogVisible: Boolean = false,
     val isRefreshingDetail: Boolean = false,
     val alternativeFilter: String = "",
+    val disclaimerDismissed: Boolean? = null,
 )
 
 class MediDeskViewModel(application: Application) : AndroidViewModel(application) {
@@ -132,6 +133,13 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
 
     private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 6)
     val toastEvents: SharedFlow<String> = _toastEvents.asSharedFlow()
+
+    private val disclaimerDismissedState: StateFlow<Boolean?> =
+        repository.disclaimerDismissedFlow.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = null,
+        )
 
     private val settingsState: StateFlow<AppSettings> = repository.settingsFlow.stateIn(
         scope = viewModelScope,
@@ -221,13 +229,20 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         MetaSlice(settings, models, syncMeta, dlg, refreshing)
     }
 
+    private val uiWithDisclaimerMeta = combine(
+        metaSliceFlow,
+        disclaimerDismissedState,
+    ) { meta, dismissed ->
+        meta to dismissed
+    }
+
     val uiState: StateFlow<MediDeskUiState> = combine(
         searchSliceFlow,
         aiSliceFlow,
         updateSliceFlow,
         cacheSliceFlow,
-        metaSliceFlow,
-    ) { search, ai, update, cache, meta ->
+        uiWithDisclaimerMeta,
+    ) { search, ai, update, cache, (meta, disclaimerDismissed) ->
         MediDeskUiState(
             searchQuery = search.query,
             searchMode = search.mode,
@@ -254,6 +269,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             settingsDialogVisible = meta.settingsVisible,
             isRefreshingDetail = meta.refreshingDetail,
             alternativeFilter = cache.altFilter,
+            disclaimerDismissed = disclaimerDismissed,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -915,6 +931,12 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             repository.importBackupJson(json)
                 .onSuccess { count -> _toastEvents.tryEmit("Imported $count records.") }
                 .onFailure { err -> _toastEvents.tryEmit("Import failed: ${err.message ?: "Invalid JSON"}") }
+        }
+    }
+
+    fun dismissDisclaimer() {
+        viewModelScope.launch {
+            repository.dismissDisclaimer()
         }
     }
 

@@ -39,7 +39,7 @@ A fast, clean, responsive **Android pharmacy counter medicine lookup & generic a
 ### 4. Auto Updates, Local Cache & Counter Preferences
 - **Auto App Update Check:** Checks versioned GitHub Releases (`v*`) for newer `.apk` builds and surfaces a one-tap download banner.
 - **Auto Database Sync:** Safely validates (`SQLite format 3` + `PRAGMA quick_check`) and swaps updated SQLite medicine catalogs when published.
-- **Counter Preferences:** Customize **Counter Text Size** (`Compact`, `Standard`, `Large`), toggle **Approx. MRP (`৳`)** (on by default), toggle **Clinical Safety Notes**, enable/disable **Recent Lookup History**, and **Export / Import `.json` Backups** via Android's Storage Access Framework.
+- **Counter Preferences & Info:** Customize **Counter Text Size** (`Compact`, `Standard`, `Large`), toggle **Approx. MRP (`৳`)** (on by default), toggle **Clinical Safety Notes**, enable/disable **Recent Lookup History**, **Export / Import `.json` Backups** via Android's Storage Access Framework, view the **About & Developer** section (in Dashboard & Settings), and permanently dismiss the one-time bottom pharmacy reference disclaimer via its top-right `✕` button.
 
 ### 5. Bilingual & Calm Counter UI
 - Full **English & Bengali (`বাংলা`)** interface with a one-tap top-bar toggle and Settings picker.
@@ -55,7 +55,7 @@ A fast, clean, responsive **Android pharmacy counter medicine lookup & generic a
 This repository includes an automated workflow at [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) modeled for versioned APK artifacts and GitHub Releases.
 
 ### Automatic Versioned Releases & Artifacts (No Secrets Required)
-1. Update `versionCode` and `versionName` in `app/build.gradle.kts` (currently `versionCode = 3`, `versionName = "1.3.0"`).
+1. Update `versionCode` and `versionName` in `app/build.gradle.kts` (currently `versionCode = 4`, `versionName = "1.4.0"`).
 2. Push to `main` / `master` or trigger **Actions → Build & Release MediDesk APK → Run workflow**.
 3. The workflow builds the APK, runs unit & Robolectric tests, renames outputs to **`MediDesk-v<version>-debug.apk`** (and **`MediDesk-v<version>-release.apk`** when release signing secrets are set) alongside `SHA256SUMS.txt`, uploads the workflow artifact, and publishes the versioned **`v<version>` GitHub Release**.
 4. Pull Requests build, test, and upload artifacts without modifying Releases.
@@ -73,8 +73,8 @@ To generate a signed release APK on `v*` tag pushes, branch pushes, or manual ru
 
 Push a matching version tag to publish a versioned GitHub Release directly:
 ```bash
-git tag v1.3.0
-git push origin v1.3.0
+git tag v1.4.0
+git push origin v1.4.0
 ```
 
 ---
@@ -118,7 +118,7 @@ app/src/main/
 │   │   └── repository/            # Offline-first repository
 │   └── ui/
 │       ├── MediDeskApp.kt         # Adaptive root shell, sidebar, SAF backup launchers
-│       ├── components/            # TopBar, SearchSection, DetailView, AiChatbotScreen, SettingsDialog
+│       ├── components/            # CommonComponents, SearchSection, DetailView, AiChatbotScreen, AboutDeveloperSection, SettingsDialog
 │       ├── i18n/                  # English & Bengali strings + medicine localizer
 │       ├── theme/                 # Warm Porcelain & Emerald Material 3 palette & fonts
 │       └── viewmodel/             # MediDeskViewModel (StateFlow MVVM)

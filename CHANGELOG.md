@@ -4,6 +4,15 @@ All notable changes to **MediDesk** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-20
+
+### Added
+- **One-Time Dismissible Footer Disclaimer**: Added a top-right circular close (`✕`) button on the bottom `"For pharmacy reference only..."` footer banner, persisted via DataStore (`disclaimer_dismissed`) so once dismissed it stays hidden across all screens and future launches.
+- **About & Developer Section**: Added an **About** quick button on the Dashboard and an **About & Developer** card inside Settings showing version/build details, dataset attribution, and clickable contact/GitHub links.
+
+### Fixed
+- **Remote Catalog Swap Resilience & Navigation**: Added a cross-directory file-copy fallback when installing validated remote SQLite catalogs and aligned Dashboard sub-search Back navigation handling.
+
 ## [1.3.0] - 2026-12-20
 
 ### Changed
@@ -13,7 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Distinct Brand vs. Generic Display**:
   - **Brand Search**: Displays large **Brand Name** first with **Generic Name** directly beneath across search rows and detail hero headers.
   - **Generic Search**: Displays large **Generic Name** with **only the Medicine List** cleanly grouped underneath.
-- **Dashboard Quick DB Update, About & Default Price Tags**: Added a one-tap **Update DB** pill and **About** developer dialog directly on the Dashboard header (plus an **About & Developer** section in Settings), kept `৳` price tags enabled by default with a Settings toggle, and made the footer disclaimer dismissible via a top-right close icon.
+- **Dashboard Quick DB Update & Default Price Tags**: Added a one-tap **Update DB** pill on the Dashboard header alongside the offline catalog pill and kept `৳` price tags enabled by default with a Settings toggle.
 
 ## [1.2.0] - 2026-12-19
 
