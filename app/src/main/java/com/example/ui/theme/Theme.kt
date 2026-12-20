@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.example.data.model.AppLanguage
+import com.example.data.model.FontScaleMode
 import com.example.ui.i18n.BengaliStrings
 import com.example.ui.i18n.EnglishStrings
 import com.example.ui.i18n.LocalStrings
@@ -111,6 +112,7 @@ private val MediDeskShapes = Shapes(
 fun MediDeskTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     language: AppLanguage = AppLanguage.EN,
+    fontScaleMode: FontScaleMode = FontScaleMode.STANDARD,
     content: @Composable () -> Unit,
 ) {
     val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
@@ -147,7 +149,10 @@ fun MediDeskTheme(
     }
 
     val strings = if (language == AppLanguage.BN) BengaliStrings else EnglishStrings
-    val typography = buildMediDeskTypography(useBengaliFont = language == AppLanguage.BN)
+    val typography = buildMediDeskTypography(
+        useBengaliFont = language == AppLanguage.BN,
+        fontScaleMode = fontScaleMode,
+    )
 
     val view = LocalView.current
     if (!view.isInEditMode) {

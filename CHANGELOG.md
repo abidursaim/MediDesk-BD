@@ -4,6 +4,13 @@ All notable changes to **MediDesk BD** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-19
+
+### Added
+- **Clear Big-Button Starting Dashboard**: Removed the bulky home medicine index list in favor of big counter action buttons for **Brand Name Search** and **Generic Name Search**, plus **Search via AI** and **AI Chatbot** unlocked only after adding an OpenRouter API key.
+- **Guided AI Search & Multi-Turn AI Chatbot**: Structured OpenRouter JSON output automatically formats *Disease* queries as **1. Medicine List -> 2. Dosage Guide**, and *Brand/Generic* queries as **1. Medicine List -> 2. Medicine Reasons Brief -> 3. Dosage Guide**, with clickable medicine cards to open full counter sheets.
+- **Auto App, Database & AI Updates + Counter Preferences**: Added GitHub Releases APK update checks (`AppUpdaterClient`), validated SQLite catalog manifest sync (`PRAGMA quick_check` + atomic swap), live OpenRouter `/api/v1/models` sync, **Counter Text Size** (`Compact` / `Standard` / `Large`), and toggles for prices, safety notes, and search history.
+
 ## [1.1.0] - 2026-12-19
 
 ### Added

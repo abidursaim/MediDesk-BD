@@ -49,23 +49,40 @@ class OfflineCatalogDatabase(private val context: Context) {
                 installedVersion < CATALOG_VERSION
 
             if (needsCopy) {
-                copyAssetToDatabase(dbFile)
-                prefs.edit().putInt(KEY_VERSION, CATALOG_VERSION).apply()
+                val copied = copyAssetToDatabase(dbFile)
+                if (!copied) return@withLock null
             }
 
-            runCatching {
+            val opened = runCatching {
                 SQLiteDatabase.openDatabase(
                     dbFile.absolutePath,
                     null,
                     SQLiteDatabase.OPEN_READONLY,
                 )
-            }.getOrNull()?.also {
-                database = it
+            }.getOrNull() ?: run {
+                // Retry once by re-copying in case the local copy was corrupted
+                if (!needsCopy && copyAssetToDatabase(dbFile)) {
+                    runCatching {
+                        SQLiteDatabase.openDatabase(
+                            dbFile.absolutePath,
+                            null,
+                            SQLiteDatabase.OPEN_READONLY,
+                        )
+                    }.getOrNull()
+                } else {
+                    null
+                }
             }
+
+            if (opened != null) {
+                prefs.edit().putInt(KEY_VERSION, CATALOG_VERSION).apply()
+                database = opened
+            }
+            opened
         }
     }
 
-    private fun copyAssetToDatabase(target: File) {
+    private fun copyAssetToDatabase(target: File): Boolean = runCatching {
         target.parentFile?.mkdirs()
         val tempFile = File(target.parentFile, "$DB_NAME.tmp")
         if (tempFile.exists()) tempFile.delete()
@@ -80,9 +97,17 @@ class OfflineCatalogDatabase(private val context: Context) {
                 output.flush()
             }
         }
-        if (target.exists()) target.delete()
-        tempFile.renameTo(target)
-    }
+        if (target.exists() && !target.delete()) {
+            tempFile.delete()
+            return@runCatching false
+        }
+        val renamed = tempFile.renameTo(target)
+        if (!renamed || !target.exists() || target.length() < 1_000_000L) {
+            tempFile.delete()
+            return@runCatching false
+        }
+        true
+    }.getOrDefault(false)
 
     suspend fun getStats(): CatalogStats = withContext(Dispatchers.IO) {
         val db = ensureReady() ?: return@withContext CatalogStats()
@@ -90,6 +115,164 @@ class OfflineCatalogDatabase(private val context: Context) {
         val generics = scalarInt(db, "SELECT COUNT(*) FROM generics")
         val companies = scalarInt(db, "SELECT COUNT(*) FROM companies")
         CatalogStats(brands, generics, companies)
+    }
+
+    suspend fun searchByBrand(rawQuery: String, limit: Int = 80): List<VariantSuggestion> =
+        withContext(Dispatchers.IO) {
+            val db = ensureReady() ?: return@withContext emptyList()
+            val q = rawQuery.trim().lowercase().replace(Regex("\\s+"), " ")
+            if (q.length < 2) return@withContext emptyList()
+
+            val escapedQ = escapeLike(q)
+            val prefixArg = "$escapedQ%"
+            val containsArg = "%$escapedQ%"
+
+            val sql = """
+                SELECT b.id, b.brand_name, g.name, b.strength, b.form, c.name, b.price, b.dar, b.generic_id
+                FROM brands b
+                JOIN generics g ON b.generic_id = g.id
+                JOIN companies c ON b.company_id = c.id
+                WHERE b.brand_name_norm LIKE ? ESCAPE '\'
+                   OR b.brand_name_norm LIKE ? ESCAPE '\'
+                ORDER BY
+                    CASE
+                        WHEN b.brand_name_norm = ? THEN 0
+                        WHEN b.brand_name_norm LIKE ? ESCAPE '\' THEN 1
+                        ELSE 2
+                    END,
+                    CASE WHEN b.price != '' THEN 0 ELSE 1 END,
+                    length(b.brand_name_norm),
+                    b.brand_name_norm,
+                    b.strength_norm
+                LIMIT ?
+            """.trimIndent()
+
+            executeVariantQuery(
+                db = db,
+                sql = sql,
+                args = arrayOf(prefixArg, containsArg, q, prefixArg, limit.toString()),
+            )
+        }
+
+    suspend fun searchByGeneric(rawQuery: String, limit: Int = 100): List<VariantSuggestion> =
+        withContext(Dispatchers.IO) {
+            val db = ensureReady() ?: return@withContext emptyList()
+            val q = rawQuery.trim().lowercase().replace(Regex("\\s+"), " ")
+            if (q.length < 2) return@withContext emptyList()
+
+            val escapedQ = escapeLike(q)
+            val prefixArg = "$escapedQ%"
+            val containsArg = "%$escapedQ%"
+
+            val sql = """
+                SELECT b.id, b.brand_name, g.name, b.strength, b.form, c.name, b.price, b.dar, b.generic_id
+                FROM brands b
+                JOIN generics g ON b.generic_id = g.id
+                JOIN companies c ON b.company_id = c.id
+                WHERE g.name_norm LIKE ? ESCAPE '\'
+                   OR g.name_norm LIKE ? ESCAPE '\'
+                   OR g.therapeutic_class LIKE ? ESCAPE '\'
+                ORDER BY
+                    CASE
+                        WHEN g.name_norm = ? THEN 0
+                        WHEN g.name_norm LIKE ? ESCAPE '\' THEN 1
+                        ELSE 2
+                    END,
+                    CASE WHEN b.price != '' THEN 0 ELSE 1 END,
+                    g.name_norm,
+                    b.strength_norm,
+                    b.brand_name_norm
+                LIMIT ?
+            """.trimIndent()
+
+            executeVariantQuery(
+                db = db,
+                sql = sql,
+                args = arrayOf(prefixArg, containsArg, containsArg, q, prefixArg, limit.toString()),
+            )
+        }
+
+    suspend fun installValidatedDatabase(downloadedTempFile: File): Boolean = withContext(Dispatchers.IO) {
+        if (!downloadedTempFile.exists() || downloadedTempFile.length() < 1_000_000L) return@withContext false
+
+        // Verify SQLite magic header ("SQLite format 3") before attempting to open
+        val headerOk = runCatching {
+            downloadedTempFile.inputStream().use { input ->
+                val header = ByteArray(15)
+                val n = input.read(header)
+                n == 15 && String(header, Charsets.US_ASCII) == "SQLite format 3"
+            }
+        }.getOrDefault(false)
+        if (!headerOk) return@withContext false
+
+        // Open and verify schema + quick_check integrity
+        val verified = runCatching {
+            SQLiteDatabase.openDatabase(
+                downloadedTempFile.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READONLY,
+            ).use { testDb ->
+                val quickOk = testDb.rawQuery("PRAGMA quick_check", null).use { cur ->
+                    cur.moveToFirst() && cur.getString(0).equals("ok", ignoreCase = true)
+                }
+                val count = scalarInt(testDb, "SELECT COUNT(*) FROM brands")
+                quickOk && count > 1000
+            }
+        }.getOrDefault(false)
+        if (!verified) return@withContext false
+
+        mutex.withLock {
+            database?.close()
+            database = null
+            val target = context.getDatabasePath(DB_NAME)
+            target.parentFile?.mkdirs()
+            if (target.exists() && !target.delete()) return@withLock false
+            val swapped = downloadedTempFile.renameTo(target)
+            if (!swapped) {
+                copyAssetToDatabase(target)
+                return@withLock false
+            }
+            database = runCatching {
+                SQLiteDatabase.openDatabase(target.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+            }.getOrNull()
+            database != null
+        }
+    }
+
+    private fun executeVariantQuery(
+        db: SQLiteDatabase,
+        sql: String,
+        args: Array<String>,
+    ): List<VariantSuggestion> {
+        val out = ArrayList<VariantSuggestion>()
+        db.rawQuery(sql, args).use { cur ->
+            while (cur.moveToNext()) {
+                out.add(
+                    VariantSuggestion(
+                        catalogBrandId = cur.getInt(0),
+                        brandName = cur.getString(1).orEmpty(),
+                        genericName = cur.getString(2).orEmpty(),
+                        strength = cur.getString(3).orEmpty(),
+                        dosageForm = cur.getString(4).orEmpty(),
+                        manufacturer = cur.getString(5).orEmpty(),
+                        approxMrpBdt = cur.getString(6)?.takeIf { it.isNotBlank() },
+                        dar = cur.getString(7)?.takeIf { it.isNotBlank() },
+                        catalogGenericId = cur.getInt(8),
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    suspend fun countByCategory(category: String): Int = withContext(Dispatchers.IO) {
+        val db = ensureReady() ?: return@withContext 0
+        if (category == "All") return@withContext scalarInt(db, "SELECT COUNT(*) FROM brands")
+        val whereClause = categorySqlClause(category)
+        scalarInt(
+            db,
+            "SELECT COUNT(*) FROM brands b JOIN generics g ON b.generic_id = g.id WHERE $whereClause",
+        )
     }
 
     suspend fun searchVariants(
@@ -100,8 +283,9 @@ class OfflineCatalogDatabase(private val context: Context) {
         val q = rawQuery.trim().lowercase().replace(Regex("\\s+"), " ")
         if (q.length < 2) return@withContext emptyList()
 
-        val prefixArg = "$q%"
-        val containsArg = "%$q%"
+        val escapedQ = escapeLike(q)
+        val prefixArg = "$escapedQ%"
+        val containsArg = "%$escapedQ%"
 
         val sql = """
             SELECT
@@ -117,16 +301,16 @@ class OfflineCatalogDatabase(private val context: Context) {
             FROM brands b
             JOIN generics g ON b.generic_id = g.id
             JOIN companies c ON b.company_id = c.id
-            WHERE b.brand_name_norm LIKE ?
-               OR g.name_norm LIKE ?
-               OR g.therapeutic_class LIKE ?
-               OR b.brand_name_norm LIKE ?
+            WHERE b.brand_name_norm LIKE ? ESCAPE '\'
+               OR g.name_norm LIKE ? ESCAPE '\'
+               OR g.therapeutic_class LIKE ? ESCAPE '\'
+               OR b.brand_name_norm LIKE ? ESCAPE '\'
             ORDER BY
                 CASE
                     WHEN b.brand_name_norm = ? THEN 0
-                    WHEN b.brand_name_norm LIKE ? THEN 1
+                    WHEN b.brand_name_norm LIKE ? ESCAPE '\' THEN 1
                     WHEN g.name_norm = ? THEN 2
-                    WHEN g.name_norm LIKE ? THEN 3
+                    WHEN g.name_norm LIKE ? ESCAPE '\' THEN 3
                     WHEN b.price != '' THEN 4
                     ELSE 5
                 END,
@@ -288,14 +472,20 @@ class OfflineCatalogDatabase(private val context: Context) {
         }
 
         // Fetch equivalent Bangladeshi alternative brands for the SAME generic + strength
+        // (and matching dosage form when strength is empty so unrelated forms don't mix).
         val alternatives = ArrayList<AlternativeBrand>()
+        val altFilterClause = if (strengthNorm.isNotBlank()) {
+            "b.generic_id = ? AND b.strength_norm = ?"
+        } else {
+            "b.generic_id = ? AND b.strength_norm = '' AND b.form_norm = ?"
+        }
+        val altFilterArg = if (strengthNorm.isNotBlank()) strengthNorm else brandRow.formNorm
         db.rawQuery(
             """
             SELECT b.brand_name, b.strength, b.form, c.name, b.price, b.dar
             FROM brands b
             JOIN companies c ON b.company_id = c.id
-            WHERE b.generic_id = ?
-              AND b.strength_norm = ?
+            WHERE $altFilterClause
             ORDER BY
                 CASE WHEN b.brand_name = ? THEN 0 ELSE 1 END,
                 CASE WHEN b.price != '' THEN 0 ELSE 1 END,
@@ -310,7 +500,7 @@ class OfflineCatalogDatabase(private val context: Context) {
                 b.brand_name_norm
             LIMIT 120
             """.trimIndent(),
-            arrayOf(genericId.toString(), strengthNorm, brandRow.brandName),
+            arrayOf(genericId.toString(), altFilterArg, brandRow.brandName),
         ).use { cur ->
             while (cur.moveToNext()) {
                 val bName = cur.getString(0).orEmpty()
@@ -357,9 +547,9 @@ class OfflineCatalogDatabase(private val context: Context) {
 
         val now = System.currentTimeMillis()
         CachedMedicineRecord(
-            cacheKey = variant.cacheKey.ifBlank {
-                "${brandRow.brandName}|$genericName|${brandRow.strength}|${brandRow.form}".lowercase()
-            },
+            cacheKey = listOf(brandRow.brandName, genericName, brandRow.strength, brandRow.form)
+                .joinToString("|") { it.lowercase().trim().replace(Regex("\\s+"), " ") }
+                .ifBlank { variant.cacheKey },
             detail = detail,
             isBookmarked = false,
             lastAccessedAt = now,
@@ -371,13 +561,13 @@ class OfflineCatalogDatabase(private val context: Context) {
     }
 
     private fun findBrandRow(db: SQLiteDatabase, variant: VariantSuggestion): BrandRow? {
+        val baseSelect = """
+            SELECT b.id, b.brand_name, b.generic_id, g.name, b.strength, b.strength_norm, b.form, b.form_norm, b.dar
+            FROM brands b JOIN generics g ON b.generic_id = g.id
+        """.trimIndent()
         if (variant.catalogBrandId != null && variant.catalogBrandId > 0) {
             db.rawQuery(
-                """
-                SELECT b.id, b.brand_name, b.generic_id, g.name, b.strength, b.strength_norm, b.form, b.dar
-                FROM brands b JOIN generics g ON b.generic_id = g.id
-                WHERE b.id = ? LIMIT 1
-                """.trimIndent(),
+                "$baseSelect WHERE b.id = ? LIMIT 1",
                 arrayOf(variant.catalogBrandId.toString()),
             ).use { cur ->
                 if (cur.moveToFirst()) return cur.toBrandRow()
@@ -388,12 +578,7 @@ class OfflineCatalogDatabase(private val context: Context) {
         val sNorm = variant.strength.trim().lowercase().replace(Regex("\\s+"), "")
         if (bNorm.isNotEmpty() && sNorm.isNotEmpty()) {
             db.rawQuery(
-                """
-                SELECT b.id, b.brand_name, b.generic_id, g.name, b.strength, b.strength_norm, b.form, b.dar
-                FROM brands b JOIN generics g ON b.generic_id = g.id
-                WHERE b.brand_name_norm = ? AND b.strength_norm = ?
-                LIMIT 1
-                """.trimIndent(),
+                "$baseSelect WHERE b.brand_name_norm = ? AND b.strength_norm = ? LIMIT 1",
                 arrayOf(bNorm, sNorm),
             ).use { cur ->
                 if (cur.moveToFirst()) return cur.toBrandRow()
@@ -401,15 +586,10 @@ class OfflineCatalogDatabase(private val context: Context) {
         }
 
         if (bNorm.isNotEmpty()) {
+            val escapedB = escapeLike(bNorm)
             db.rawQuery(
-                """
-                SELECT b.id, b.brand_name, b.generic_id, g.name, b.strength, b.strength_norm, b.form, b.dar
-                FROM brands b JOIN generics g ON b.generic_id = g.id
-                WHERE b.brand_name_norm = ? OR b.brand_name_norm LIKE ?
-                ORDER BY CASE WHEN b.brand_name_norm = ? THEN 0 ELSE 1 END
-                LIMIT 1
-                """.trimIndent(),
-                arrayOf(bNorm, "$bNorm%", bNorm),
+                "$baseSelect WHERE b.brand_name_norm = ? OR b.brand_name_norm LIKE ? ESCAPE '\\' ORDER BY CASE WHEN b.brand_name_norm = ? THEN 0 ELSE 1 END LIMIT 1",
+                arrayOf(bNorm, "$escapedB%", bNorm),
             ).use { cur ->
                 if (cur.moveToFirst()) return cur.toBrandRow()
             }
@@ -417,14 +597,10 @@ class OfflineCatalogDatabase(private val context: Context) {
 
         val gNorm = variant.genericName.trim().lowercase()
         if (gNorm.isNotEmpty()) {
+            val escapedG = escapeLike(gNorm)
             db.rawQuery(
-                """
-                SELECT b.id, b.brand_name, b.generic_id, g.name, b.strength, b.strength_norm, b.form, b.dar
-                FROM brands b JOIN generics g ON b.generic_id = g.id
-                WHERE g.name_norm LIKE ?
-                LIMIT 1
-                """.trimIndent(),
-                arrayOf("$gNorm%"),
+                "$baseSelect WHERE g.name_norm LIKE ? ESCAPE '\\' LIMIT 1",
+                arrayOf("$escapedG%"),
             ).use { cur ->
                 if (cur.moveToFirst()) return cur.toBrandRow()
             }
@@ -440,7 +616,8 @@ class OfflineCatalogDatabase(private val context: Context) {
         strength = getString(4).orEmpty(),
         strengthNorm = getString(5).orEmpty(),
         form = getString(6).orEmpty(),
-        dar = getString(7).orEmpty(),
+        formNorm = getString(7).orEmpty(),
+        dar = getString(8).orEmpty(),
     )
 
     private fun splitUses(indication: String): List<String> {
@@ -516,6 +693,9 @@ class OfflineCatalogDatabase(private val context: Context) {
         }
     }
 
+    private fun escapeLike(value: String): String =
+        value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
     private fun scalarInt(db: SQLiteDatabase, sql: String): Int {
         return db.rawQuery(sql, null).use { cur ->
             if (cur.moveToFirst()) cur.getInt(0) else 0
@@ -530,6 +710,7 @@ class OfflineCatalogDatabase(private val context: Context) {
         val strength: String,
         val strengthNorm: String,
         val form: String,
+        val formNorm: String,
         val dar: String,
     )
 

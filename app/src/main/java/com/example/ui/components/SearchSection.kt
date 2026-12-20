@@ -1,12 +1,12 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -27,28 +27,36 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocalPharmacy
+import androidx.compose.material.icons.rounded.Medication
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SwapVert
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -58,391 +66,661 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.CatalogStats
 import com.example.data.local.OfflineCatalogDatabase
+import com.example.data.model.AiGuidedMedicineItem
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
+import com.example.data.model.AppUpdateInfo
 import com.example.data.model.CachedMedicineRecord
+import com.example.data.model.SearchMode
 import com.example.data.model.VariantSuggestion
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.i18n.MedicineBnLocalizer
 import com.example.ui.theme.BookmarkGold
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalMediDeskColors
+import com.example.ui.viewmodel.AiSearchUiState
 import com.example.ui.viewmodel.VariantSearchUiState
 import java.text.NumberFormat
 import java.util.Locale
 
-private val QUICK_SEARCH_EXAMPLES = listOf(
+private val QUICK_BRAND_EXAMPLES = listOf(
     "Monas",
     "Napa",
     "Seclo",
     "Sergel",
     "Fexo",
     "Zimax",
-    "Comet",
     "Maxpro",
 )
 
-private val OFFLINE_CATEGORIES = listOf(
-    "All",
-    "Gastric",
-    "Pain",
-    "Allergy",
-    "Antibiotic",
-    "Asthma",
-    "BP & Heart",
-    "Diabetes",
-    "ORS / GI",
+private val QUICK_GENERIC_EXAMPLES = listOf(
+    "Montelukast",
+    "Paracetamol",
+    "Omeprazole",
+    "Esomeprazole",
+    "Azithromycin",
+    "Cefixime",
+    "Metformin",
+)
+
+private val QUICK_AI_EXAMPLES_EN = listOf(
+    "Fever & headache",
+    "Acidity / GERD",
+    "Monas 10 mg",
+    "Dry cough",
+)
+
+private val QUICK_AI_EXAMPLES_BN = listOf(
+    "জ্বর ও মাথাব্যথা",
+    "গ্যাস্ট্রিক ও অ্যাসিডিটি",
+    "Monas 10 mg",
+    "শুকনো কাশি",
 )
 
 @Composable
 fun SearchHeaderAndResults(
     query: String,
+    searchMode: SearchMode,
+    searchFocusSignal: Int,
     variantState: VariantSearchUiState,
+    aiSearchState: AiSearchUiState,
     catalogStats: CatalogStats,
-    directoryItems: List<VariantSuggestion>,
-    isLoadingDirectory: Boolean,
-    hasMoreDirectoryItems: Boolean,
     recentMedicines: List<CachedMedicineRecord>,
     bookmarkedMedicines: List<CachedMedicineRecord>,
-    selectedCategory: String,
-    sortByGeneric: Boolean,
     settings: AppSettings,
+    appUpdateInfo: AppUpdateInfo?,
     showQuickAccessStrip: Boolean,
+    onSelectDashboardAction: (SearchMode) -> Unit,
+    onOpenChatbot: () -> Unit,
     onQueryChange: (String) -> Unit,
     onSubmitSearch: (String?, Boolean) -> Unit,
     onClearSearch: () -> Unit,
-    onSelectCategory: (String) -> Unit,
-    onToggleSortByGeneric: () -> Unit,
-    onLoadMoreDirectory: () -> Unit,
     onSelectVariant: (VariantSuggestion) -> Unit,
+    onOpenGuidedMedicine: (AiGuidedMedicineItem) -> Unit,
     onOpenCachedRecord: (CachedMedicineRecord) -> Unit,
     onOpenSettings: () -> Unit,
+    onDownloadUpdate: (String) -> Unit,
+    onDismissUpdateBanner: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val semantic = LocalMediDeskColors.current
     val strings = LocalStrings.current
     val numFmt = NumberFormat.getIntegerInstance(Locale.US)
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(searchFocusSignal) {
+        if (searchFocusSignal > 0) {
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
+
+    val isSearching = variantState !is VariantSearchUiState.Idle ||
+        aiSearchState !is AiSearchUiState.Idle ||
+        query.isNotBlank()
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Direct clean search input
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            placeholder = {
-                Text(
-                    text = strings.searchPlaceholder,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-            },
-            trailingIcon = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (query.isNotEmpty()) {
-                        IconButton(
-                            onClick = onClearSearch,
-                            modifier = Modifier.testTag("search_clear_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Clear,
-                                contentDescription = strings.actionClear,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = { onSubmitSearch(null, false) },
-                        enabled = query.trim().isNotEmpty(),
-                        modifier = Modifier.testTag("medicine_search_submit_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = strings.actionSearch,
-                            tint = if (query.trim().isNotEmpty()) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                            },
-                        )
-                    }
-                }
-            },
-            singleLine = true,
-            textStyle = MaterialTheme.typography.bodyLarge,
-            shape = RoundedCornerShape(16.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = semantic.cardBorder,
-                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-            ),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { onSubmitSearch(null, false) }),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("medicine_search_input"),
-        )
-
-        // Quick tap chips
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            QUICK_SEARCH_EXAMPLES.forEach { sample ->
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, semantic.cardBorder),
-                    modifier = Modifier
-                        .clickable { onSubmitSearch(sample, false) }
-                        .testTag("quick_chip_${sample.lowercase()}"),
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = sample,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
-            }
-        }
-
-        // Compact calm stats banner showing massive offline database size
-        AnimatedVisibility(visible = variantState is VariantSearchUiState.Idle && catalogStats.isReady) {
-            Row(
+        // Optional GitHub APK Update Banner
+        if (appUpdateInfo?.hasUpdate == true) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    .testTag("app_update_banner"),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.OfflinePin,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-                val statsLine = if (strings.language == AppLanguage.BN) {
-                    "${numFmt.format(catalogStats.brandCount)} ব্র্যান্ড · ${numFmt.format(catalogStats.genericCount)} জেনেরিক · ${numFmt.format(catalogStats.companyCount)} কোম্পানি অফলাইন"
-                } else {
-                    "${numFmt.format(catalogStats.brandCount)} brands · ${numFmt.format(catalogStats.genericCount)} generics · ${numFmt.format(catalogStats.companyCount)} companies offline"
-                }
-                Text(
-                    text = statsLine,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.weight(1f),
-                )
-                if (!settings.hasApiKey) {
-                    Text(
-                        text = strings.actionSetupKey,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .clickable(onClick = onOpenSettings)
-                            .testTag("banner_open_settings_button"),
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(22.dp),
                     )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (strings.language == AppLanguage.BN) {
+                                "নতুন আপডেট পাওয়া গেছে (${appUpdateInfo.latestTag})"
+                            } else {
+                                "Update available (${appUpdateInfo.latestTag})"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        Text(
+                            text = "v${appUpdateInfo.currentVersion} → ${appUpdateInfo.latestTag}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                        )
+                    }
+                    Button(
+                        onClick = { onDownloadUpdate(appUpdateInfo.downloadUrl) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text(if (strings.language == AppLanguage.BN) "ডাউনলোড" else "Download")
+                    }
+                    IconButton(onClick = onDismissUpdateBanner) {
+                        Icon(
+                            imageVector = Icons.Rounded.Clear,
+                            contentDescription = strings.settingsClose,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }
 
-        // Step 1 Dynamic Content
-        when (variantState) {
-            is VariantSearchUiState.Idle -> {
-                if (showQuickAccessStrip && bookmarkedMedicines.isNotEmpty()) {
-                    QuickAccessSection(
-                        title = strings.bookmarksTitle,
-                        icon = Icons.Rounded.Bookmark,
-                        iconTint = BookmarkGold,
-                        items = bookmarkedMedicines,
-                        onItemClick = onOpenCachedRecord,
-                    )
-                }
-
-                if (isLoadingDirectory && directoryItems.isEmpty()) {
-                    VariantSkeletonList()
-                } else if (directoryItems.isNotEmpty()) {
-                    OfflineCatalogDirectory(
-                        items = directoryItems,
-                        totalBrandCount = catalogStats.brandCount,
-                        hasMore = hasMoreDirectoryItems,
-                        isLoadingMore = isLoadingDirectory,
-                        selectedCategory = selectedCategory,
-                        sortByGeneric = sortByGeneric,
-                        onSelectCategory = onSelectCategory,
-                        onToggleSort = onToggleSortByGeneric,
-                        onLoadMore = onLoadMoreDirectory,
-                        onSelectVariant = onSelectVariant,
-                    )
-                } else {
-                    EmptyCounterState(onOpenSettings = onOpenSettings, hasApiKey = settings.hasApiKey)
-                }
-            }
-
-            is VariantSearchUiState.Loading -> {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(17.dp),
+        // Dashboard Header & Compact Mode Switcher
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.dashboardHeading,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        text = strings.searchingVariantsFormat(variantState.query),
-                        style = MaterialTheme.typography.titleSmall,
+                        text = strings.dashboardSubheading,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                VariantSkeletonList()
+                if (catalogStats.isReady) {
+                    StatusPill(
+                        label = if (strings.language == AppLanguage.BN) {
+                            "${numFmt.format(catalogStats.brandCount)} ব্র্যান্ড"
+                        } else {
+                            "${numFmt.format(catalogStats.brandCount)} offline"
+                        },
+                        containerColor = semantic.cachedBg,
+                        contentColor = semantic.cachedText,
+                        icon = Icons.Rounded.OfflinePin,
+                    )
+                }
             }
+        }
 
-            is VariantSearchUiState.Error -> {
-                ErrorBanner(
-                    error = variantState.error,
-                    onOpenSettings = onOpenSettings,
-                    onRetry = { onSubmitSearch(variantState.query, false) },
+        // Clean Active Search Bar
+        val activePlaceholder = when (searchMode) {
+            SearchMode.BRAND -> strings.searchPlaceholderBrand
+            SearchMode.GENERIC -> strings.searchPlaceholderGeneric
+            SearchMode.AI_SEARCH -> strings.searchPlaceholderAi
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Mode pills above search bar (AI pill appears ONLY after adding AI key)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ModeChip(
+                    label = strings.actionBrandSearchTitle,
+                    selected = searchMode == SearchMode.BRAND,
+                    onClick = { onSelectDashboardAction(SearchMode.BRAND) },
+                    testTag = "mode_chip_brand",
                 )
+                ModeChip(
+                    label = strings.actionGenericSearchTitle,
+                    selected = searchMode == SearchMode.GENERIC,
+                    onClick = { onSelectDashboardAction(SearchMode.GENERIC) },
+                    testTag = "mode_chip_generic",
+                )
+                if (settings.hasApiKey) {
+                    ModeChip(
+                        label = strings.actionAiSearchTitle,
+                        selected = searchMode == SearchMode.AI_SEARCH,
+                        onClick = { onSelectDashboardAction(SearchMode.AI_SEARCH) },
+                        testTag = "mode_chip_ai",
+                    )
+                }
             }
 
-            is VariantSearchUiState.Success -> {
-                val result = variantState.result
-                val isCatalog = result.sourceModel == OfflineCatalogDatabase.OFFLINE_CATALOG_LABEL
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = strings.variantsTitle,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                placeholder = {
+                    Text(
+                        text = activePlaceholder,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = when (searchMode) {
+                            SearchMode.BRAND -> Icons.Rounded.Medication
+                            SearchMode.GENERIC -> Icons.Rounded.Science
+                            SearchMode.AI_SEARCH -> Icons.Rounded.AutoAwesome
+                        },
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                },
+                trailingIcon = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (query.isNotEmpty()) {
+                            IconButton(
+                                onClick = onClearSearch,
+                                modifier = Modifier.testTag("search_clear_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Clear,
+                                    contentDescription = strings.actionClear,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { onSubmitSearch(null, false) },
+                            enabled = query.trim().isNotEmpty(),
+                            modifier = Modifier.testTag("medicine_search_submit_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = strings.actionSearch,
+                                tint = if (query.trim().isNotEmpty()) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                },
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge,
+                shape = RoundedCornerShape(16.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = semantic.cardBorder,
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                ),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSubmitSearch(null, false) }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
+                    .testTag("medicine_search_input"),
+            )
+
+            // Mode-specific quick example chips
+            val examples = when (searchMode) {
+                SearchMode.BRAND -> QUICK_BRAND_EXAMPLES
+                SearchMode.GENERIC -> QUICK_GENERIC_EXAMPLES
+                SearchMode.AI_SEARCH -> if (strings.language == AppLanguage.BN) QUICK_AI_EXAMPLES_BN else QUICK_AI_EXAMPLES_EN
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                examples.forEach { sample ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, semantic.cardBorder),
+                        modifier = Modifier
+                            .clickable { onSubmitSearch(sample, false) }
+                            .testTag("quick_chip_${sample.lowercase().replace(" ", "_")}"),
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = strings.matchesForFormat(result.variants.size, result.query),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = sample,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
-                            if (result.loadedFromCache) {
-                                StatusPill(
-                                    label = if (isCatalog) strings.badgeOfflineIndex else strings.badgeCachedLocally,
-                                    containerColor = semantic.cachedBg,
-                                    contentColor = semantic.cachedText,
-                                    icon = if (isCatalog) Icons.Rounded.OfflinePin else Icons.Rounded.CloudDone,
+                        }
+                    }
+                }
+            }
+        }
+
+        // Dashboard Home (Big Action Buttons, NO medicine index directory!)
+        if (!isSearching) {
+            DashboardBigActionGrid(
+                hasAiEnabled = settings.hasApiKey,
+                onBrandSearch = { onSelectDashboardAction(SearchMode.BRAND) },
+                onGenericSearch = { onSelectDashboardAction(SearchMode.GENERIC) },
+                onAiSearch = { onSelectDashboardAction(SearchMode.AI_SEARCH) },
+                onOpenChatbot = onOpenChatbot,
+            )
+
+            if (showQuickAccessStrip && bookmarkedMedicines.isNotEmpty()) {
+                QuickAccessSection(
+                    title = strings.bookmarksTitle,
+                    icon = Icons.Rounded.Bookmark,
+                    iconTint = BookmarkGold,
+                    items = bookmarkedMedicines,
+                    onItemClick = onOpenCachedRecord,
+                )
+            }
+            if (showQuickAccessStrip && recentMedicines.isNotEmpty()) {
+                QuickAccessSection(
+                    title = strings.recentLookupsTitle,
+                    icon = Icons.Rounded.History,
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    items = recentMedicines.take(6),
+                    onItemClick = onOpenCachedRecord,
+                )
+            }
+        } else if (searchMode == SearchMode.AI_SEARCH) {
+            // AI Search Results (Disease: 1. Medicine List -> 2. Dosage; Brand/Generic: 1. Medicine List -> 2. Reasons -> 3. Dosage)
+            when (aiSearchState) {
+                is AiSearchUiState.Idle -> Unit
+                is AiSearchUiState.Loading -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Text(
+                            text = strings.searchingVariantsFormat(aiSearchState.query),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    DetailSkeletonDashboard()
+                }
+                is AiSearchUiState.Error -> {
+                    ErrorBanner(
+                        error = aiSearchState.error,
+                        onOpenSettings = onOpenSettings,
+                        onRetry = { onSubmitSearch(aiSearchState.query, true) },
+                    )
+                }
+                is AiSearchUiState.Success -> {
+                    GuidedAiResultCard(
+                        response = aiSearchState.response,
+                        modelUsed = aiSearchState.modelUsed,
+                        webGrounded = aiSearchState.webGrounded,
+                        showPrices = settings.showPrices,
+                        onOpenMedicine = onOpenGuidedMedicine,
+                    )
+                }
+            }
+        } else {
+            // Brand or Generic Offline/Hybrid Results
+            when (variantState) {
+                is VariantSearchUiState.Idle -> Unit
+                is VariantSearchUiState.Loading -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Text(
+                            text = strings.searchingVariantsFormat(variantState.query),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    VariantSkeletonList()
+                }
+                is VariantSearchUiState.Error -> {
+                    ErrorBanner(
+                        error = variantState.error,
+                        onOpenSettings = onOpenSettings,
+                        onRetry = { onSubmitSearch(variantState.query, false) },
+                    )
+                }
+                is VariantSearchUiState.Success -> {
+                    val result = variantState.result
+                    val isCatalog = result.sourceModel == OfflineCatalogDatabase.OFFLINE_CATALOG_LABEL
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.variantsTitle,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = strings.matchesForFormat(result.variants.size, result.query),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                            } else if (result.webGrounded) {
-                                StatusPill(
-                                    label = strings.badgeWebVerified,
-                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    icon = Icons.Rounded.Public,
+                                if (result.loadedFromCache) {
+                                    StatusPill(
+                                        label = if (isCatalog) strings.badgeOfflineIndex else strings.badgeCachedLocally,
+                                        containerColor = semantic.cachedBg,
+                                        contentColor = semantic.cachedText,
+                                        icon = if (isCatalog) Icons.Rounded.OfflinePin else Icons.Rounded.CloudDone,
+                                    )
+                                } else if (result.webGrounded) {
+                                    StatusPill(
+                                        label = strings.badgeWebVerified,
+                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        icon = Icons.Rounded.Public,
+                                    )
+                                }
+                            }
+                        }
+
+                        // AI Refresh only visible when AI API key has been configured!
+                        if (settings.hasApiKey) {
+                            TextButton(
+                                onClick = { onSubmitSearch(result.query, true) },
+                                modifier = Modifier.testTag("refresh_variants_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
                                 )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(strings.actionAiRefreshShort)
                             }
                         }
                     }
 
-                    TextButton(
-                        onClick = { onSubmitSearch(result.query, true) },
-                        modifier = Modifier.testTag("refresh_variants_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(strings.actionAiRefreshShort)
-                    }
-                }
-
-                if (result.variants.isEmpty()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, semantic.cardBorder),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                    if (result.variants.isEmpty()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.dp, semantic.cardBorder),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(
-                                text = strings.noVariantsTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = strings.noVariantsHint,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                } else {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, semantic.cardBorder),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column {
-                            result.variants.forEachIndexed { index, variant ->
-                                VariantRow(
-                                    variant = variant,
-                                    sortByGeneric = false,
-                                    onClick = { onSelectVariant(variant) },
-                                    index = index,
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text(
+                                    text = strings.noVariantsTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
                                 )
-                                if (index < result.variants.lastIndex) {
-                                    HorizontalDivider(
-                                        color = semantic.subtleDivider,
-                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = strings.noVariantsHint,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    } else {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.dp, semantic.cardBorder),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column {
+                                result.variants.forEachIndexed { index, variant ->
+                                    VariantRow(
+                                        variant = variant,
+                                        sortByGeneric = searchMode == SearchMode.GENERIC,
+                                        showPrices = settings.showPrices,
+                                        onClick = { onSelectVariant(variant) },
+                                        index = index,
                                     )
+                                    if (index < result.variants.lastIndex) {
+                                        HorizontalDivider(
+                                            color = semantic.subtleDivider,
+                                            modifier = Modifier.padding(horizontal = 16.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
 
-                if (showQuickAccessStrip && recentMedicines.isNotEmpty()) {
-                    QuickAccessSection(
-                        title = strings.recentLookupsTitle,
-                        icon = Icons.Rounded.History,
-                        iconTint = MaterialTheme.colorScheme.primary,
-                        items = recentMedicines.take(6),
-                        onItemClick = onOpenCachedRecord,
+@Composable
+private fun DashboardBigActionGrid(
+    hasAiEnabled: Boolean,
+    onBrandSearch: () -> Unit,
+    onGenericSearch: () -> Unit,
+    onAiSearch: () -> Unit,
+    onOpenChatbot: () -> Unit,
+) {
+    val strings = LocalStrings.current
+
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val twoColumns = maxWidth >= 340.dp
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (twoColumns) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    BigDashboardButton(
+                        title = strings.actionBrandSearchTitle,
+                        subtitle = strings.actionBrandSearchDesc,
+                        icon = Icons.Rounded.LocalPharmacy,
+                        accentBg = MaterialTheme.colorScheme.primaryContainer,
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        onClick = onBrandSearch,
+                        testTag = "big_btn_brand_search",
+                        modifier = Modifier.weight(1f),
+                    )
+                    BigDashboardButton(
+                        title = strings.actionGenericSearchTitle,
+                        subtitle = strings.actionGenericSearchDesc,
+                        icon = Icons.Rounded.Science,
+                        accentBg = MaterialTheme.colorScheme.secondaryContainer,
+                        accentColor = MaterialTheme.colorScheme.secondary,
+                        onClick = onGenericSearch,
+                        testTag = "big_btn_generic_search",
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                // AI options appear ONLY after adding OpenRouter AI!
+                if (hasAiEnabled) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        BigDashboardButton(
+                            title = strings.actionAiSearchTitle,
+                            subtitle = strings.actionAiSearchDesc,
+                            icon = Icons.Rounded.AutoAwesome,
+                            accentBg = MaterialTheme.colorScheme.primaryContainer,
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            onClick = onAiSearch,
+                            testTag = "big_btn_ai_search",
+                            modifier = Modifier.weight(1f),
+                        )
+                        BigDashboardButton(
+                            title = strings.actionAiChatbotTitle,
+                            subtitle = strings.actionAiChatbotDesc,
+                            icon = Icons.Rounded.SmartToy,
+                            accentBg = MaterialTheme.colorScheme.secondaryContainer,
+                            accentColor = MaterialTheme.colorScheme.secondary,
+                            onClick = onOpenChatbot,
+                            testTag = "big_btn_ai_chatbot",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            } else {
+                BigDashboardButton(
+                    title = strings.actionBrandSearchTitle,
+                    subtitle = strings.actionBrandSearchDesc,
+                    icon = Icons.Rounded.LocalPharmacy,
+                    accentBg = MaterialTheme.colorScheme.primaryContainer,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    onClick = onBrandSearch,
+                    testTag = "big_btn_brand_search",
+                )
+                BigDashboardButton(
+                    title = strings.actionGenericSearchTitle,
+                    subtitle = strings.actionGenericSearchDesc,
+                    icon = Icons.Rounded.Science,
+                    accentBg = MaterialTheme.colorScheme.secondaryContainer,
+                    accentColor = MaterialTheme.colorScheme.secondary,
+                    onClick = onGenericSearch,
+                    testTag = "big_btn_generic_search",
+                )
+                if (hasAiEnabled) {
+                    BigDashboardButton(
+                        title = strings.actionAiSearchTitle,
+                        subtitle = strings.actionAiSearchDesc,
+                        icon = Icons.Rounded.AutoAwesome,
+                        accentBg = MaterialTheme.colorScheme.primaryContainer,
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        onClick = onAiSearch,
+                        testTag = "big_btn_ai_search",
+                    )
+                    BigDashboardButton(
+                        title = strings.actionAiChatbotTitle,
+                        subtitle = strings.actionAiChatbotDesc,
+                        icon = Icons.Rounded.SmartToy,
+                        accentBg = MaterialTheme.colorScheme.secondaryContainer,
+                        accentColor = MaterialTheme.colorScheme.secondary,
+                        onClick = onOpenChatbot,
+                        testTag = "big_btn_ai_chatbot",
                     )
                 }
             }
@@ -451,139 +729,90 @@ fun SearchHeaderAndResults(
 }
 
 @Composable
-private fun OfflineCatalogDirectory(
-    items: List<VariantSuggestion>,
-    totalBrandCount: Int,
-    hasMore: Boolean,
-    isLoadingMore: Boolean,
-    selectedCategory: String,
-    sortByGeneric: Boolean,
-    onSelectCategory: (String) -> Unit,
-    onToggleSort: () -> Unit,
-    onLoadMore: () -> Unit,
-    onSelectVariant: (VariantSuggestion) -> Unit,
+private fun BigDashboardButton(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accentBg: Color,
+    accentColor: Color,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier,
 ) {
     val semantic = LocalMediDeskColors.current
-    val strings = LocalStrings.current
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, semantic.cardBorder),
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = strings.directoryTitle,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = if (selectedCategory == "All" && totalBrandCount > 0) {
-                        strings.directorySubtitle(totalBrandCount)
-                    } else {
-                        strings.directorySubtitle(items.size)
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            TextButton(
-                onClick = onToggleSort,
-                modifier = Modifier.testTag("directory_sort_button"),
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(accentBg),
+                contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.SwapVert,
+                    imageVector = icon,
                     contentDescription = null,
-                    modifier = Modifier.size(16.dp),
+                    tint = accentColor,
+                    modifier = Modifier.size(26.dp),
                 )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(if (sortByGeneric) strings.sortByGeneric else strings.sortByBrand)
             }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OFFLINE_CATEGORIES.forEach { category ->
-                val isSelected = selectedCategory == category
-                Surface(
-                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier
-                        .clickable { onSelectCategory(category) }
-                        .testTag("category_chip_${category.lowercase().replace(" ", "_")}"),
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = strings.categoryLabel(category),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.onPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                    }
-                }
-            }
-        }
-
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, semantic.cardBorder),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column {
-                items.forEachIndexed { index, variant ->
-                    VariantRow(
-                        variant = variant,
-                        sortByGeneric = sortByGeneric,
-                        onClick = { onSelectVariant(variant) },
-                        index = index,
-                    )
-                    if (index < items.lastIndex) {
-                        HorizontalDivider(
-                            color = semantic.subtleDivider,
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
-                    }
-                }
-            }
-        }
-
-        if (hasMore) {
-            OutlinedButton(
-                onClick = onLoadMore,
-                enabled = !isLoadingMore,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("directory_load_more_button"),
-            ) {
-                if (isLoadingMore) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                    if (strings.language == AppLanguage.BN) {
-                        "আরও দেখুন"
-                    } else {
-                        "Load more medicines"
-                    },
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ModeChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    Surface(
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(999.dp),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -592,6 +821,7 @@ private fun OfflineCatalogDirectory(
 private fun VariantRow(
     variant: VariantSuggestion,
     sortByGeneric: Boolean,
+    showPrices: Boolean,
     onClick: () -> Unit,
     index: Int,
 ) {
@@ -611,25 +841,22 @@ private fun VariantRow(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             val title = if (sortByGeneric) {
-                listOf(variant.genericName, variant.strength)
+                listOf(variant.genericName, variant.strength, variant.brandName)
                     .filter { it.isNotBlank() }
-                    .joinToString(" ")
+                    .joinToString(" · ")
             } else {
                 listOf(variant.brandName, variant.strength, localizedForm)
                     .filter { it.isNotBlank() }
                     .joinToString(" ")
             }
             val subtitle = if (sortByGeneric) {
-                buildList {
-                    if (variant.brandName.isNotBlank()) add(variant.brandName)
-                    if (localizedForm.isNotBlank()) add(localizedForm)
-                    if (variant.manufacturer.isNotBlank()) add(variant.manufacturer)
-                }.joinToString(" · ")
+                listOf(localizedForm, variant.manufacturer)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
             } else {
-                buildList {
-                    if (variant.genericName.isNotBlank()) add(variant.genericName)
-                    if (variant.manufacturer.isNotBlank()) add(variant.manufacturer)
-                }.joinToString(" · ")
+                listOf(variant.genericName, variant.manufacturer)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
             }
             Text(
                 text = title,
@@ -652,7 +879,7 @@ private fun VariantRow(
         }
 
         Spacer(modifier = Modifier.width(8.dp))
-        if (!localizedPrice.isNullOrBlank()) {
+        if (showPrices && !localizedPrice.isNullOrBlank()) {
             Text(
                 text = localizedPrice,
                 style = MaterialTheme.typography.labelMedium.copy(
@@ -729,54 +956,6 @@ fun QuickAccessSection(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmptyCounterState(
-    hasApiKey: Boolean,
-    onOpenSettings: () -> Unit,
-) {
-    val strings = LocalStrings.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 40.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.LocalPharmacy,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(28.dp),
-            )
-        }
-        Spacer(modifier = Modifier.height(14.dp))
-        Text(
-            text = strings.emptySearchTitle,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = strings.emptySearchHint,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (!hasApiKey) {
-            Spacer(modifier = Modifier.height(12.dp))
-            TextButton(onClick = onOpenSettings) {
-                Text(strings.actionOpenSettings)
             }
         }
     }

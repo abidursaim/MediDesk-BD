@@ -18,13 +18,22 @@ on:
         required: false
         default: false
         type: boolean
+      publish_release:
+        description: "Create/update the GitHub Release with the built APK(s)"
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
 
 jobs:
   build-apk:
-    name: Build Debug & Optional Release APK
+    name: Build APK & Publish Release
     runs-on: ubuntu-latest
 
     steps:
@@ -40,11 +49,14 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Android SDK Platform 37 (if available)
+      - name: Install Android SDK Platform & Build Tools
+        shell: bash
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platform-tools" "platforms;android-36" "platforms;android-37" || \
-            sdkmanager "platform-tools" "platforms;android-36" || true
+          set +o pipefail
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          set -o pipefail
+          sdkmanager "platform-tools" "build-tools;36.0.0" "platforms;android-36"
+          sdkmanager "platforms;android-37" || echo "::warning::Android SDK Platform 37 not yet available in sdkmanager; continuing with installed SDKs."
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -93,17 +105,12 @@ jobs:
             gradle :app:testDebugUnitTest --stacktrace
           fi
 
-      - name: Upload Debug APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: MediDesk-BD-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 30
-
       - name: Check release signing secrets
         id: release_check
-        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.build_release == 'true'
+        if: >-
+          startsWith(github.ref, 'refs/tags/v') ||
+          github.event_name == 'push' ||
+          inputs.build_release == true
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -113,7 +120,7 @@ jobs:
             echo "can_sign=true" >> "$GITHUB_OUTPUT"
           else
             echo "can_sign=false" >> "$GITHUB_OUTPUT"
-            echo "Release signing secrets not fully configured; skipping signed release APK."
+            echo "Release signing secrets not configured; publishing signed debug APK."
           fi
 
       - name: Build Signed Release APK
@@ -123,33 +130,77 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > my-upload-key.jks
           if [ -f "./gradlew" ]; then
             ./gradlew :app:assembleRelease --stacktrace
           else
             gradle :app:assembleRelease --stacktrace
           fi
 
-      - name: Upload Release APK Artifact
-        if: steps.release_check.outputs.can_sign == 'true'
+      - name: Stage APK files for artifacts & release
+        id: stage_apks
+        shell: bash
+        env:
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          mkdir -p release-apks
+          DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)
+          if [ -z "$DEBUG_APK" ]; then
+            echo "::error::No debug APK found in app/build/outputs/apk/debug"
+            exit 1
+          fi
+          if [ "$IS_TAG" = "true" ]; then
+            VER="${REF_NAME//\//-}"
+          else
+            VER="latest"
+          fi
+          cp "$DEBUG_APK" "release-apks/MediDesk-BD-${VER}-debug.apk"
+          echo "tag_name=${VER}" >> "$GITHUB_OUTPUT"
+
+          RELEASE_APK=$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' 2>/dev/null | head -n 1 || true)
+          if [ -n "$RELEASE_APK" ]; then
+            cp "$RELEASE_APK" "release-apks/MediDesk-BD-${VER}-release.apk"
+          fi
+          ls -lh release-apks/
+
+      - name: Upload APK Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: MediDesk-BD-release-apk
-          path: app/build/outputs/apk/release/*.apk
-          if-no-files-found: warn
+          name: MediDesk-BD-APKs
+          path: release-apks/*.apk
+          if-no-files-found: error
           retention-days: 90
 
       - name: Clean up temporary keystore
         if: always()
         run: rm -f my-upload-key.jks
 
-      - name: Publish GitHub Release
+      - name: Publish Versioned GitHub Release (tags)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: |
-            app/build/outputs/apk/debug/*.apk
-            app/build/outputs/apk/release/*.apk
+          make_latest: "true"
+          files: release-apks/*.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish Latest GitHub Release (main / master / manual)
+        if: >-
+          !startsWith(github.ref, 'refs/tags/v') &&
+          github.event_name != 'pull_request' &&
+          (github.event_name != 'workflow_dispatch' || inputs.publish_release == true)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: MediDesk BD (Latest Build)
+          body: |
+            Automated APK build from `${{ github.sha }}` on `${{ github.ref_name }}`.
+
+            Includes the bundled offline Bangladeshi medicine database (51,145+ brands, 2,688 generics, 526 companies) with English & Bengali (`বাংলা`) support.
+          make_latest: "true"
+          prerelease: false
+          files: release-apks/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

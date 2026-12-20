@@ -17,34 +17,31 @@ A fast, clean, responsive **Android pharmacy counter medicine lookup & generic a
   - **38,800 brands** linked with clinical indications, adult/pediatric dosing, pregnancy category, side effects, and contraindications
   - **40,689 brands** with retail unit prices (`৳`)
   - **31,512 brands** with official **DGDA DAR** registration numbers
-- Instant offline search matches **brand names**, **generic names**, and **therapeutic classes**.
-- Browse the paginated directory by **Therapeutic Class** filter chips (`All`, `Gastric / PPI`, `Fever & Pain`, `Allergy`, `Antibiotic`, `Asthma`, `Heart & BP`, `Diabetes`, `ORS / GI`) and toggle sorting between **By Brand** and **By Generic**.
+- Instant offline lookup matches **brand names** (`Brand Name Search`) and **generic names** (`Generic Name Search`) right from a clear big-button starting dashboard.
 
-### 2. Two-Step Lookup Workflow
-- **Step 1 — Smart Medicine & Strength Finder:** Debounced search returning available strengths and dosage forms in Bangladesh (e.g., *Monas 10 mg Tablet*, *5 mg Chewable*, *4 mg Chewable*, *4 mg Pediatric Granules*).
+### 2. Clear Dashboard & Two-Step Lookup Workflow
+- **Focused Starting Dashboard:** Big, counter-friendly action buttons for **Brand Name Search** and **Generic Name Search**, plus quick access to pinned **Bookmarks** and **Recent Lookups**.
+- **Step 1 — Smart Medicine & Strength Finder:** Debounced offline search returning available strengths and dosage forms in Bangladesh (e.g., *Monas 10 mg Tablet*, *5 mg Chewable*, *4 mg Chewable*, *4 mg Pediatric Granules*).
 - **Step 2 — Detailed Medicine Dashboard** in fixed counter-friendly order:
   1. **Generic / Main Group Hero Header** (active generic, strength, dosage form, therapeutic class, DGDA DAR pill when available, source badge, bookmark pin, *Refresh from AI*).
-  2. **Alternative Brands in Bangladesh** (up to 120 equivalent brands with exact generic + strength, pharma company, **Approx. MRP** in ৳, DAR number, and inline brand/company filter).
+  2. **Alternative Brands in Bangladesh** (equivalent brands with exact generic + strength, pharma company, **Approx. MRP** in ৳, DAR number, and inline brand/company filter).
   3. **What It Is Needed For** (concise plain-language medical indications).
   4. **Brief Dosage Guide** (side-by-side **Adult Dose** & **Child / Pediatric Dose** cards with explicit amber caution warning when pediatric dosing is unavailable or not recommended).
   5. **Safety Notes** (pregnancy category, contraindications, and side effects when available in the offline monograph).
 
-### 3. Optional OpenRouter AI Integration (Client-Side BYOK)
+### 3. Gated OpenRouter AI Integration (Client-Side BYOK)
 - No hardcoded API keys. Enter your own **OpenRouter API key** inside **Settings** (stored locally on-device via Android DataStore).
-- Choose from quick model presets:
-  - `openrouter/auto` (default — balanced speed & accuracy)
-  - `google/gemini-2.5-flash` (fast & low-cost)
-  - `deepseek/deepseek-chat`
-  - Plus any **custom OpenRouter model ID**
-- Optional **Web Search Grounding** toggle (`plugins: [{ id: "web" }]`) to verify recent Bangladeshi brands and BDT prices.
-- Supports generating AI summaries in **English** or **Bengali (`বাংলা`)** based on the selected app language.
-- Enforces structured JSON responses (`response_format: { type: "json_object" }`) with a strict DGDA Bangladesh clinical prompt.
-- Dedicated error banners for missing key, `401/403` invalid key, `402` out of credits, `429` rate limit, network failures, and parse errors.
+- **AI options unlock only after configuring your API key:** **Search via AI** and **AI Chatbot** dashboard buttons, the **Search via AI** mode chip, AI model settings, and **AI Refresh** actions stay hidden until an OpenRouter key is added.
+- **Guided Structured AI Responses (`response_format: { type: "json_object" }`):**
+  - *Specific Disease Queries:* Automatically returns **1. Medicine List** followed by **2. Dosage Guide**.
+  - *Brand / Generic Queries:* Automatically returns **1. Medicine List**, **2. Medicine Reasons Brief**, and **3. Dosage Guide**.
+- **Live OpenRouter Model Sync:** Sync available model presets directly from OpenRouter (`Update AI Models` + optional 24h auto-refresh) or enter a custom OpenRouter model ID, with optional **Web Search Grounding** (`plugins: [{ id: "web" }]`).
+- Supports generating AI responses in **English** or **Bengali (`বাংলা`)** based on the selected app language, with typed error banners for `401/403`, `402`, `429`, network, and parse errors.
 
-### 4. Local Cache, History & Backup
-- Every live AI lookup and bookmarked catalog entry is persisted in the local **Room SQLite database** for instant offline reuse.
-- **Bookmarks** and **Recent Lookups** appear in a quick-access section on phones and a persistent left sidebar on tablets.
-- **Export / Import `.json` Backup** via Android's Storage Access Framework (no broad storage permissions required).
+### 4. Auto Updates, Local Cache & Counter Preferences
+- **Auto App Update Check:** Checks GitHub Releases for newer `.apk` builds and surfaces a one-tap download banner.
+- **Auto Database Sync:** Safely validates (`SQLite format 3` + `PRAGMA quick_check`) and swaps updated SQLite medicine catalogs when published.
+- **Counter Preferences:** Customize **Counter Text Size** (`Compact`, `Standard`, `Large`), toggle **Approx. MRP**, toggle **Clinical Safety Notes**, enable/disable **Recent Lookup History**, and **Export / Import `.json` Backups** via Android's Storage Access Framework.
 
 ### 5. Bilingual & Calm Counter UI
 - Full **English & Bengali (`বাংলা`)** interface with a one-tap top-bar toggle and Settings picker.
@@ -59,14 +56,15 @@ A fast, clean, responsive **Android pharmacy counter medicine lookup & generic a
 
 This repository includes an automated workflow at [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml).
 
-### Debug APK (No Secrets Required)
-1. Push to `main` / `master`, open a Pull Request, or trigger **Actions → Build MediDesk BD APK → Run workflow**.
-2. Open the completed workflow run and download the **`MediDesk-BD-debug-apk`** artifact (`app-debug.apk`).
+### Automatic GitHub Releases & Artifacts (No Secrets Required)
+1. Push to `main` / `master` or trigger **Actions → Build MediDesk BD APK → Run workflow**.
+2. The workflow builds the APK, runs unit tests, uploads the **`MediDesk-BD-APKs`** workflow artifact, and automatically creates/updates the **`latest` GitHub Release** with **`MediDesk-BD-latest-debug.apk`** attached (and **`MediDesk-BD-latest-release.apk`** when release signing secrets are configured).
+3. Pull Requests build, test, and upload artifacts without modifying Releases.
 
 > **Note:** The CI workflow automatically generates a temporary `debug.keystore` if one is not present in the repo, because `debug.keystore` is gitignored.
 
-### Signed Release APK & GitHub Release (Optional)
-To generate a signed release APK on `v*` tag pushes or manual workflow dispatch (`build_release: true`), add these repository secrets under **Settings → Secrets and variables → Actions**:
+### Signed Release APK & Versioned GitHub Release (Optional)
+To generate a signed release APK on `v*` tag pushes, branch pushes, or manual runs, add these repository secrets under **Settings → Secrets and variables → Actions**:
 
 | Secret Name | Description |
 | :--- | :--- |
@@ -74,7 +72,7 @@ To generate a signed release APK on `v*` tag pushes or manual workflow dispatch 
 | `STORE_PASSWORD` | Keystore password |
 | `KEY_PASSWORD` | Key password for the `upload` alias |
 
-Push a version tag to automatically publish a GitHub Release with attached APK files:
+Push a version tag to publish a versioned GitHub Release with attached APKs:
 ```bash
 git tag v1.1.0
 git push origin v1.1.0

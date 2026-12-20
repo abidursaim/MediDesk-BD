@@ -22,10 +22,7 @@ data class VariantSuggestion(
 
     val cacheKey: String
         get() = listOf(brandName, genericName, strength, dosageForm)
-            .joinToString("|")
-            .lowercase()
-            .trim()
-            .replace(Regex("\\s+"), " ")
+            .joinToString("|") { it.lowercase().trim().replace(Regex("\\s+"), " ") }
 }
 
 @JsonClass(generateAdapter = true)
@@ -74,6 +71,48 @@ data class MedicineDetailPayload(
     @Json(name = "contraindications") val contraindications: String? = null,
 )
 
+/**
+ * Structured OpenRouter response for both "Search via AI" and "AI Chatbot".
+ * Enforces:
+ *  - Disease query: First Medicine List (`medicines`), then Dosage (`adultDose` / `childDose`)
+ *  - Brand/Generic query: First Medicine List (`medicines`), then Reasons Brief (`reasonsBrief`), then Dosage
+ */
+@JsonClass(generateAdapter = true)
+data class AiGuidedMedicineItem(
+    @Json(name = "brandName") val brandName: String = "",
+    @Json(name = "genericName") val genericName: String = "",
+    @Json(name = "strength") val strength: String = "",
+    @Json(name = "dosageForm") val dosageForm: String = "",
+    @Json(name = "company") val company: String = "",
+    @Json(name = "approxMrpBdt") val approxMrpBdt: String? = null,
+    @Json(name = "roleNote") val roleNote: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class AiGuidedResponse(
+    @Json(name = "queryType") val queryType: String = "disease", // "disease" | "medicine" | "general"
+    @Json(name = "title") val title: String = "",
+    @Json(name = "summary") val summary: String = "",
+    @Json(name = "medicines") val medicines: List<AiGuidedMedicineItem> = emptyList(),
+    @Json(name = "reasonsBrief") val reasonsBrief: List<String> = emptyList(),
+    @Json(name = "adultDose") val adultDose: DosageSection = DosageSection(),
+    @Json(name = "childDose") val childDose: DosageSection = DosageSection(
+        isAvailable = false,
+        summary = "Not recommended / Consult a physician for pediatric dosing.",
+    ),
+    @Json(name = "cautionNote") val cautionNote: String? = null,
+)
+
+data class AiChatMessage(
+    val id: String,
+    val isUser: Boolean,
+    val text: String,
+    val structured: AiGuidedResponse? = null,
+    val modelUsed: String = "",
+    val webGrounded: Boolean = false,
+    val timestamp: Long = System.currentTimeMillis(),
+)
+
 data class CachedMedicineRecord(
     val cacheKey: String,
     val detail: MedicineDetailPayload,
@@ -95,10 +134,22 @@ data class CachedVariantQueryResult(
     val loadedFromCache: Boolean,
 )
 
+enum class SearchMode {
+    BRAND,
+    GENERIC,
+    AI_SEARCH,
+}
+
 enum class ThemeMode(val label: String) {
     SYSTEM("System"),
     LIGHT("Light"),
     DARK("Dark"),
+}
+
+enum class FontScaleMode(val scaleFactor: Float) {
+    COMPACT(0.92f),
+    STANDARD(1.0f),
+    LARGE(1.12f),
 }
 
 enum class AppLanguage(val code: String, val nativeName: String) {
@@ -106,14 +157,15 @@ enum class AppLanguage(val code: String, val nativeName: String) {
     BN("bn", "বাংলা"),
 }
 
+@JsonClass(generateAdapter = true)
 data class ModelPreset(
-    val id: String,
-    val label: String,
-    val subtitle: String,
+    @Json(name = "id") val id: String,
+    @Json(name = "label") val label: String,
+    @Json(name = "subtitle") val subtitle: String,
 )
 
 object OpenRouterPresets {
-    val DEFAULT_MODEL = "openrouter/auto"
+    const val DEFAULT_MODEL = "openrouter/auto"
 
     val presets = listOf(
         ModelPreset(
@@ -134,6 +186,22 @@ object OpenRouterPresets {
     )
 }
 
+@JsonClass(generateAdapter = true)
+data class ModelListCache(
+    @Json(name = "models") val models: List<ModelPreset> = emptyList(),
+)
+
+data class AppUpdateInfo(
+    val currentVersion: String,
+    val latestTag: String,
+    val releaseName: String,
+    val releaseNotes: String,
+    val downloadUrl: String,
+    val htmlUrl: String,
+    val hasUpdate: Boolean,
+    val checkedAt: Long = System.currentTimeMillis(),
+)
+
 data class AppSettings(
     val apiKey: String = "",
     val selectedModelPreset: String = OpenRouterPresets.DEFAULT_MODEL,
@@ -142,6 +210,14 @@ data class AppSettings(
     val webSearchEnabled: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val language: AppLanguage = AppLanguage.EN,
+    val autoCheckAppUpdates: Boolean = true,
+    val autoUpdateDatabase: Boolean = true,
+    val autoUpdateAiModels: Boolean = true,
+    val githubRepo: String = "abidursaim/MediDesk-BD",
+    val showPrices: Boolean = true,
+    val showSafetyNotes: Boolean = true,
+    val saveHistory: Boolean = true,
+    val fontScale: FontScaleMode = FontScaleMode.STANDARD,
 ) {
     val effectiveModelId: String
         get() = if (useCustomModel && customModelId.isNotBlank()) {
@@ -157,7 +233,7 @@ data class AppSettings(
 sealed class LookupError(val title: String, val message: String) {
     data object MissingApiKey : LookupError(
         title = "OpenRouter API Key Needed",
-        message = "Add your OpenRouter API key in Settings to search live Bangladeshi medicines. Cached items still open instantly offline.",
+        message = "Add your OpenRouter API key in Settings to unlock AI Search and AI Chatbot.",
     )
 
     data class Unauthorized(val detail: String) : LookupError(

@@ -1,5 +1,7 @@
 package com.example.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -60,6 +62,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.CachedMedicineRecord
 import com.example.data.model.ThemeMode
+import com.example.ui.components.AiChatbotScreen
 import com.example.ui.components.DisclaimerFooter
 import com.example.ui.components.MediDeskTopBar
 import com.example.ui.components.MedicineDetailView
@@ -74,9 +77,16 @@ import com.example.ui.viewmodel.MediDeskViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private enum class ActiveDestination {
+    DASHBOARD,
+    CHATBOT,
+    DETAIL,
+}
 
 @Composable
 fun MediDeskApp(
@@ -108,9 +118,9 @@ fun MediDeskApp(
                 try {
                     val json = viewModel.generateExportJson()
                     withContext(Dispatchers.IO) {
-                        context.contentResolver.openOutputStream(uri)?.use { stream ->
-                            stream.write(json.toByteArray(Charsets.UTF_8))
-                        }
+                        val stream = context.contentResolver.openOutputStream(uri)
+                            ?: throw IOException("Unable to open destination file.")
+                        stream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
                     }
                     viewModel.notifyMessage("Backup exported successfully.")
                 } catch (e: Exception) {
@@ -144,13 +154,25 @@ fun MediDeskApp(
     }
 
     val isViewingDetail = uiState.detailState !is DetailUiState.None
-    BackHandler(enabled = isViewingDetail) {
-        viewModel.navigateBackFromDetail()
+    val destination = when {
+        isViewingDetail -> ActiveDestination.DETAIL
+        uiState.isChatbotOpen -> ActiveDestination.CHATBOT
+        else -> ActiveDestination.DASHBOARD
+    }
+    val hasActiveSubSearch = destination == ActiveDestination.DASHBOARD && uiState.searchQuery.isNotBlank()
+
+    BackHandler(enabled = destination != ActiveDestination.DASHBOARD || hasActiveSubSearch) {
+        when {
+            destination == ActiveDestination.DETAIL -> viewModel.navigateBackFromDetail()
+            destination == ActiveDestination.CHATBOT -> viewModel.closeChatbot()
+            hasActiveSubSearch -> viewModel.returnToDashboardHome()
+        }
     }
 
     MediDeskTheme(
         darkTheme = isDark,
         language = uiState.settings.language,
+        fontScaleMode = uiState.settings.fontScale,
     ) {
         val semantic = LocalMediDeskColors.current
         Box(
@@ -164,8 +186,14 @@ fun MediDeskApp(
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 topBar = {
                     MediDeskTopBar(
-                        showBackButton = isViewingDetail,
-                        onBackClick = { viewModel.navigateBackFromDetail() },
+                        showBackButton = destination != ActiveDestination.DASHBOARD || hasActiveSubSearch,
+                        onBackClick = {
+                            when {
+                                destination == ActiveDestination.DETAIL -> viewModel.navigateBackFromDetail()
+                                destination == ActiveDestination.CHATBOT -> viewModel.closeChatbot()
+                                else -> viewModel.returnToDashboardHome()
+                            }
+                        },
                         hasApiKey = uiState.settings.hasApiKey,
                         isDarkTheme = isDark,
                         onToggleTheme = { viewModel.toggleQuickDarkMode(isDark) },
@@ -184,13 +212,21 @@ fun MediDeskApp(
                         .imePadding(),
                 ) {
                     val isWideScreen = maxWidth >= 840.dp
+                    val searchScrollState = rememberScrollState()
+                    val detailScrollState = rememberScrollState()
+                    val activeDetailKey = (uiState.detailState as? DetailUiState.Success)?.record?.cacheKey
+                    LaunchedEffect(destination, activeDetailKey) {
+                        if (destination == ActiveDestination.DETAIL) {
+                            detailScrollState.scrollTo(0)
+                        }
+                    }
 
                     Row(modifier = Modifier.fillMaxSize()) {
                         if (isWideScreen) {
                             HistorySidebar(
                                 bookmarks = uiState.bookmarkedMedicines,
                                 recent = uiState.recentMedicines,
-                                activeCacheKey = (uiState.detailState as? DetailUiState.Success)?.record?.cacheKey,
+                                activeCacheKey = activeDetailKey,
                                 onSelectRecord = { viewModel.openCachedRecord(it) },
                                 onDeleteRecord = { viewModel.removeCachedMedicine(it) },
                                 modifier = Modifier
@@ -211,56 +247,99 @@ fun MediDeskApp(
                                 .fillMaxHeight(),
                             contentAlignment = Alignment.TopCenter,
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .widthIn(max = 820.dp)
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp),
-                            ) {
-                                AnimatedContent(
-                                    targetState = isViewingDetail,
-                                    transitionSpec = { fadeIn() togetherWith fadeOut() },
-                                    label = "step_transition",
-                                ) { showDetail ->
-                                    if (showDetail) {
-                                        MedicineDetailView(
-                                            detailState = uiState.detailState,
-                                            isRefreshing = uiState.isRefreshingDetail,
-                                            alternativeFilter = uiState.alternativeFilter,
-                                            onAlternativeFilterChange = { viewModel.updateAlternativeFilter(it) },
-                                            onToggleBookmark = { viewModel.toggleBookmark(it) },
-                                            onRefreshFromAi = { viewModel.refreshCurrentDetail() },
+                            AnimatedContent(
+                                targetState = destination,
+                                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                                label = "destination_transition",
+                                modifier = Modifier.fillMaxSize(),
+                            ) { dest ->
+                                when (dest) {
+                                    ActiveDestination.CHATBOT -> {
+                                        AiChatbotScreen(
+                                            messages = uiState.chatMessages,
+                                            isSending = uiState.isChatSending,
+                                            error = uiState.chatError,
+                                            activeModelId = uiState.settings.effectiveModelId,
+                                            showPrices = uiState.settings.showPrices,
+                                            onSendMessage = { viewModel.sendChatMessage(it) },
+                                            onClearChat = { viewModel.clearChatHistory() },
+                                            onOpenMedicine = { viewModel.openGuidedMedicineDetail(it) },
                                             onOpenSettings = { viewModel.openSettings() },
-                                        )
-                                    } else {
-                                        SearchHeaderAndResults(
-                                            query = uiState.searchQuery,
-                                            variantState = uiState.variantState,
-                                            catalogStats = uiState.catalogStats,
-                                            directoryItems = uiState.directoryItems,
-                                            isLoadingDirectory = uiState.isLoadingDirectory,
-                                            hasMoreDirectoryItems = uiState.hasMoreDirectoryItems,
-                                            recentMedicines = uiState.recentMedicines,
-                                            bookmarkedMedicines = uiState.bookmarkedMedicines,
-                                            selectedCategory = uiState.selectedCategory,
-                                            sortByGeneric = uiState.sortByGeneric,
-                                            settings = uiState.settings,
-                                            showQuickAccessStrip = !isWideScreen,
-                                            onQueryChange = { viewModel.onSearchQueryChanged(it) },
-                                            onSubmitSearch = { q, refresh -> viewModel.submitSearch(q, refresh) },
-                                            onClearSearch = { viewModel.clearSearch() },
-                                            onSelectCategory = { viewModel.selectCategory(it) },
-                                            onToggleSortByGeneric = { viewModel.toggleSortByGeneric() },
-                                            onLoadMoreDirectory = { viewModel.loadMoreDirectory() },
-                                            onSelectVariant = { viewModel.selectVariant(it) },
-                                            onOpenCachedRecord = { viewModel.openCachedRecord(it) },
-                                            onOpenSettings = { viewModel.openSettings() },
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .widthIn(max = 820.dp)
+                                                .padding(horizontal = 16.dp, vertical = 12.dp),
                                         )
                                     }
+
+                                    ActiveDestination.DETAIL -> {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .widthIn(max = 820.dp)
+                                                .verticalScroll(detailScrollState)
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                                        ) {
+                                            MedicineDetailView(
+                                                detailState = uiState.detailState,
+                                                isRefreshing = uiState.isRefreshingDetail,
+                                                hasApiKey = uiState.settings.hasApiKey,
+                                                showPrices = uiState.settings.showPrices,
+                                                showSafetyNotes = uiState.settings.showSafetyNotes,
+                                                alternativeFilter = uiState.alternativeFilter,
+                                                onAlternativeFilterChange = { viewModel.updateAlternativeFilter(it) },
+                                                onToggleBookmark = { viewModel.toggleBookmark(it) },
+                                                onRefreshFromAi = { viewModel.refreshCurrentDetail() },
+                                                onOpenSettings = { viewModel.openSettings() },
+                                            )
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                        }
+                                    }
+
+                                    ActiveDestination.DASHBOARD -> {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .widthIn(max = 820.dp)
+                                                .verticalScroll(searchScrollState)
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                                        ) {
+                                            SearchHeaderAndResults(
+                                                query = uiState.searchQuery,
+                                                searchMode = uiState.searchMode,
+                                                searchFocusSignal = uiState.searchFocusSignal,
+                                                variantState = uiState.variantState,
+                                                aiSearchState = uiState.aiSearchState,
+                                                catalogStats = uiState.catalogStats,
+                                                recentMedicines = uiState.recentMedicines,
+                                                bookmarkedMedicines = uiState.bookmarkedMedicines,
+                                                settings = uiState.settings,
+                                                appUpdateInfo = uiState.appUpdateInfo,
+                                                showQuickAccessStrip = !isWideScreen,
+                                                onSelectDashboardAction = { viewModel.selectDashboardAction(it) },
+                                                onOpenChatbot = { viewModel.openChatbot() },
+                                                onQueryChange = { viewModel.onSearchQueryChanged(it) },
+                                                onSubmitSearch = { q, refresh -> viewModel.submitSearch(q, refresh) },
+                                                onClearSearch = { viewModel.clearSearch() },
+                                                onSelectVariant = { viewModel.selectVariant(it) },
+                                                onOpenGuidedMedicine = { viewModel.openGuidedMedicineDetail(it) },
+                                                onOpenCachedRecord = { viewModel.openCachedRecord(it) },
+                                                onOpenSettings = { viewModel.openSettings() },
+                                                onDownloadUpdate = { url ->
+                                                    runCatching {
+                                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                                    }.onFailure {
+                                                        viewModel.notifyMessage("Unable to open download link.")
+                                                    }
+                                                },
+                                                onDismissUpdateBanner = { viewModel.dismissAppUpdateBanner() },
+                                            )
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                        }
+                                    }
                                 }
-                                Spacer(modifier = Modifier.height(10.dp))
                             }
                         }
                     }
@@ -270,9 +349,18 @@ fun MediDeskApp(
             if (uiState.settingsDialogVisible) {
                 SettingsDialog(
                     initialSettings = uiState.settings,
+                    modelPresets = uiState.modelPresets,
+                    catalogStats = uiState.catalogStats,
+                    syncMetadata = uiState.syncMetadata,
                     cachedCount = uiState.cachedCount,
+                    isCheckingAppUpdate = uiState.isCheckingAppUpdate,
+                    isSyncingDb = uiState.isSyncingDb,
+                    isUpdatingAi = uiState.isUpdatingAi,
                     onDismiss = { viewModel.closeSettings() },
                     onSave = { viewModel.saveSettings(it) },
+                    onCheckAppUpdateNow = { repo -> viewModel.checkAppUpdatesNow(repo) },
+                    onSyncDbNow = { repo -> viewModel.syncDatabaseNow(repo) },
+                    onUpdateAiNow = { viewModel.updateAiModelsNow() },
                     onExportJson = {
                         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
                         exportLauncher.launch("medidesk_bd_backup_$stamp.json")
@@ -280,7 +368,7 @@ fun MediDeskApp(
                     onImportJson = {
                         importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                     },
-                    onRestoreOfflineIndex = { viewModel.restoreOfflineIndex() },
+                    onVerifyOfflineDb = { viewModel.verifyOfflineDatabase() },
                     onClearCache = { viewModel.clearAllCache() },
                 )
             }

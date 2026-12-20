@@ -4,6 +4,9 @@ import com.example.data.local.CachedMedicineEntity
 import com.example.data.local.CachedVariantQueryEntity
 import com.example.data.local.MedicineDao
 import com.example.data.local.SettingsStore
+import com.example.data.local.SyncMetadata
+import com.example.data.model.AiChatMessage
+import com.example.data.model.AiGuidedResponse
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
 import com.example.data.model.BackupMedicineEntry
@@ -13,15 +16,20 @@ import com.example.data.model.CachedVariantQueryResult
 import com.example.data.model.LookupError
 import com.example.data.model.MediDeskBackup
 import com.example.data.model.MedicineDetailPayload
+import com.example.data.model.ModelPreset
 import com.example.data.model.ThemeMode
 import com.example.data.model.VariantSearchPayload
 import com.example.data.model.VariantSuggestion
 import com.example.data.remote.ApiResult
+import com.example.data.remote.AppUpdateCheckResult
+import com.example.data.remote.AppUpdaterClient
 import com.example.data.remote.OpenRouterClient
+import com.example.data.remote.RemoteCatalogManifest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import java.io.File
 
 sealed class RepoResult<out T> {
     data class Success<T>(val data: T) : RepoResult<T>()
@@ -32,6 +40,7 @@ class MediDeskRepository(
     private val dao: MedicineDao,
     private val settingsStore: SettingsStore,
     private val openRouterClient: OpenRouterClient = OpenRouterClient(),
+    private val appUpdaterClient: AppUpdaterClient = AppUpdaterClient(),
 ) {
     private val moshi = openRouterClient.moshi
     private val variantAdapter = moshi.adapter(VariantSearchPayload::class.java)
@@ -39,6 +48,8 @@ class MediDeskRepository(
     private val backupAdapter = moshi.adapter(MediDeskBackup::class.java)
 
     val settingsFlow: Flow<AppSettings> = settingsStore.settingsFlow
+    val modelPresetsFlow: Flow<List<ModelPreset>> = settingsStore.modelPresetsFlow
+    val syncMetadataFlow: Flow<SyncMetadata> = settingsStore.syncMetadataFlow
 
     val recentMedicinesFlow: Flow<List<CachedMedicineRecord>> =
         dao.observeRecentMedicines().map { list -> list.mapNotNull { it.toRecord() } }
@@ -51,6 +62,8 @@ class MediDeskRepository(
 
     val cachedCountFlow: Flow<Int> = dao.observeCachedMedicineCount()
 
+    suspend fun getSyncMetadata(): SyncMetadata = settingsStore.getSyncMetadata()
+
     suspend fun saveSettings(settings: AppSettings) = settingsStore.updateSettings(settings)
 
     suspend fun updateThemeMode(mode: ThemeMode) = settingsStore.updateThemeMode(mode)
@@ -58,6 +71,42 @@ class MediDeskRepository(
     suspend fun updateLanguage(language: AppLanguage) = settingsStore.updateLanguage(language)
 
     suspend fun clearApiKey() = settingsStore.clearApiKey()
+
+    suspend fun searchWithAi(
+        query: String,
+        settings: AppSettings,
+    ): ApiResult<AiGuidedResponse> = openRouterClient.searchWithAi(query, settings)
+
+    suspend fun sendChatMessage(
+        history: List<AiChatMessage>,
+        userMessage: String,
+        settings: AppSettings,
+    ): ApiResult<AiGuidedResponse> = openRouterClient.sendChatMessage(history, userMessage, settings)
+
+    suspend fun syncAiModels(): Result<List<ModelPreset>> {
+        val res = openRouterClient.fetchAvailableModels()
+        res.onSuccess { models ->
+            settingsStore.saveRemoteModels(models)
+        }
+        return res
+    }
+
+    suspend fun checkAppUpdate(githubRepo: String): AppUpdateCheckResult {
+        val res = appUpdaterClient.checkLatestRelease(githubRepo)
+        settingsStore.markAppUpdateChecked()
+        return res
+    }
+
+    suspend fun checkCatalogManifest(githubRepo: String): RemoteCatalogManifest? {
+        val manifest = appUpdaterClient.checkCatalogManifest(githubRepo)
+        settingsStore.markDbChecked(manifest?.version)
+        return manifest
+    }
+
+    suspend fun downloadCatalogTemp(url: String, destFile: File): Boolean =
+        appUpdaterClient.downloadCatalogToTempFile(url, destFile)
+
+    suspend fun markDbChecked(versionLabel: String? = null) = settingsStore.markDbChecked(versionLabel)
 
     suspend fun searchVariants(
         rawQuery: String,
@@ -216,21 +265,23 @@ class MediDeskRepository(
             is ApiResult.Success -> {
                 val now = System.currentTimeMillis()
                 val preservedBookmark = existing?.isBookmarked ?: false
-                val entity = CachedMedicineEntity(
-                    cacheKey = key,
-                    brandName = api.data.searchedBrand.ifBlank { variant.brandName },
-                    genericName = api.data.genericName.ifBlank { variant.genericName },
-                    strength = api.data.strength.ifBlank { variant.strength },
-                    dosageForm = api.data.dosageForm.ifBlank { variant.dosageForm },
-                    therapeuticClass = api.data.therapeuticClass,
-                    detailJson = detailAdapter.toJson(api.data),
-                    isBookmarked = preservedBookmark,
-                    lastAccessedAt = now,
-                    updatedAt = now,
-                    sourceModel = api.modelUsed,
-                    webGrounded = api.webGrounded,
-                )
-                dao.upsertMedicine(entity)
+                if (settings.saveHistory || existing != null) {
+                    val entity = CachedMedicineEntity(
+                        cacheKey = key,
+                        brandName = api.data.searchedBrand.ifBlank { variant.brandName },
+                        genericName = api.data.genericName.ifBlank { variant.genericName },
+                        strength = api.data.strength.ifBlank { variant.strength },
+                        dosageForm = api.data.dosageForm.ifBlank { variant.dosageForm },
+                        therapeuticClass = api.data.therapeuticClass,
+                        detailJson = detailAdapter.toJson(api.data),
+                        isBookmarked = preservedBookmark,
+                        lastAccessedAt = now,
+                        updatedAt = now,
+                        sourceModel = api.modelUsed,
+                        webGrounded = api.webGrounded,
+                    )
+                    dao.upsertMedicine(entity)
+                }
                 RepoResult.Success(
                     CachedMedicineRecord(
                         cacheKey = key,
@@ -245,6 +296,36 @@ class MediDeskRepository(
                 )
             }
         }
+    }
+
+    suspend fun setOrSaveBookmark(record: CachedMedicineRecord, newValue: Boolean) =
+        withContext(Dispatchers.IO) {
+            val existing = dao.getMedicineByKey(record.cacheKey)
+            if (existing != null) {
+                dao.setBookmark(record.cacheKey, newValue)
+            } else {
+                val now = System.currentTimeMillis()
+                dao.upsertMedicine(
+                    CachedMedicineEntity(
+                        cacheKey = record.cacheKey,
+                        brandName = record.detail.searchedBrand,
+                        genericName = record.detail.genericName,
+                        strength = record.detail.strength,
+                        dosageForm = record.detail.dosageForm,
+                        therapeuticClass = record.detail.therapeuticClass,
+                        detailJson = detailAdapter.toJson(record.detail),
+                        isBookmarked = newValue,
+                        lastAccessedAt = now,
+                        updatedAt = record.updatedAt,
+                        sourceModel = record.sourceModel,
+                        webGrounded = record.webGrounded,
+                    ),
+                )
+            }
+        }
+
+    suspend fun touchLastAccessed(cacheKey: String) = withContext(Dispatchers.IO) {
+        dao.touchLastAccessed(cacheKey, System.currentTimeMillis())
     }
 
     suspend fun toggleBookmark(cacheKey: String, newValue: Boolean) = withContext(Dispatchers.IO) {
@@ -299,32 +380,36 @@ class MediDeskRepository(
         runCatching {
             val backup = backupAdapter.fromJson(json)
                 ?: throw IllegalArgumentException("File does not contain valid MediDesk BD backup data.")
-            val medicineEntities = backup.medicines.map { entry ->
-                CachedMedicineEntity(
-                    cacheKey = entry.cacheKey,
-                    brandName = entry.detail.searchedBrand,
-                    genericName = entry.detail.genericName,
-                    strength = entry.detail.strength,
-                    dosageForm = entry.detail.dosageForm,
-                    therapeuticClass = entry.detail.therapeuticClass,
-                    detailJson = detailAdapter.toJson(entry.detail),
-                    isBookmarked = entry.isBookmarked,
-                    lastAccessedAt = entry.lastAccessedAt,
-                    updatedAt = entry.updatedAt,
-                    sourceModel = entry.sourceModel,
-                    webGrounded = entry.webGrounded,
-                )
-            }
-            val queryEntities = backup.variantQueries.map { entry ->
-                CachedVariantQueryEntity(
-                    normalizedQuery = entry.normalizedQuery,
-                    displayQuery = entry.displayQuery,
-                    payloadJson = variantAdapter.toJson(entry.payload),
-                    updatedAt = entry.updatedAt,
-                    sourceModel = entry.sourceModel,
-                    webGrounded = entry.webGrounded,
-                )
-            }
+            val medicineEntities = backup.medicines
+                .filter { it.cacheKey.isNotBlank() && (it.detail.searchedBrand.isNotBlank() || it.detail.genericName.isNotBlank()) }
+                .map { entry ->
+                    CachedMedicineEntity(
+                        cacheKey = normalizeKey(entry.cacheKey),
+                        brandName = entry.detail.searchedBrand,
+                        genericName = entry.detail.genericName,
+                        strength = entry.detail.strength,
+                        dosageForm = entry.detail.dosageForm,
+                        therapeuticClass = entry.detail.therapeuticClass,
+                        detailJson = detailAdapter.toJson(entry.detail),
+                        isBookmarked = entry.isBookmarked,
+                        lastAccessedAt = entry.lastAccessedAt,
+                        updatedAt = entry.updatedAt,
+                        sourceModel = entry.sourceModel,
+                        webGrounded = entry.webGrounded,
+                    )
+                }
+            val queryEntities = backup.variantQueries
+                .filter { it.normalizedQuery.isNotBlank() }
+                .map { entry ->
+                    CachedVariantQueryEntity(
+                        normalizedQuery = normalizeKey(entry.normalizedQuery),
+                        displayQuery = entry.displayQuery,
+                        payloadJson = variantAdapter.toJson(entry.payload),
+                        updatedAt = entry.updatedAt,
+                        sourceModel = entry.sourceModel,
+                        webGrounded = entry.webGrounded,
+                    )
+                }
             if (medicineEntities.isNotEmpty()) dao.upsertMedicines(medicineEntities)
             if (queryEntities.isNotEmpty()) dao.upsertVariantQueries(queryEntities)
             medicineEntities.size + queryEntities.size

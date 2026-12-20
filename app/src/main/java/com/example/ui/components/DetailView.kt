@@ -49,7 +49,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.data.local.BundledDimsSeeder
 import com.example.data.local.OfflineCatalogDatabase
 import com.example.data.model.AppLanguage
 import com.example.data.model.CachedMedicineRecord
@@ -65,6 +64,9 @@ import com.example.ui.viewmodel.DetailUiState
 fun MedicineDetailView(
     detailState: DetailUiState,
     isRefreshing: Boolean,
+    hasApiKey: Boolean,
+    showPrices: Boolean,
+    showSafetyNotes: Boolean,
     alternativeFilter: String,
     onAlternativeFilterChange: (String) -> Unit,
     onToggleBookmark: (CachedMedicineRecord) -> Unit,
@@ -113,7 +115,7 @@ fun MedicineDetailView(
             val record = detailState.record
             val detail = record.detail
             val semantic = LocalMediDeskColors.current
-            val isOfflineBundled = record.sourceModel == BundledDimsSeeder.OFFLINE_SOURCE_LABEL
+            val isOfflineCatalog = record.sourceModel == OfflineCatalogDatabase.OFFLINE_CATALOG_LABEL
 
             val localizedForm = MedicineBnLocalizer.localizeDosageForm(detail.dosageForm, strings.language)
             val localizedClass = MedicineBnLocalizer.localizeTherapeuticClass(detail.therapeuticClass, strings.language)
@@ -158,7 +160,6 @@ fun MedicineDetailView(
                         .padding(20.dp),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        val isOfflineCatalog = record.sourceModel == OfflineCatalogDatabase.OFFLINE_CATALOG_LABEL
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -178,14 +179,14 @@ fun MedicineDetailView(
                                 }
                                 StatusPill(
                                     label = when {
-                                        isOfflineCatalog || isOfflineBundled -> strings.badgeOfflineIndex
+                                        isOfflineCatalog -> strings.badgeOfflineIndex
                                         record.loadedFromCache -> strings.badgeCachedLocally
                                         else -> strings.badgeLiveAi
                                     },
                                     containerColor = Color.White.copy(alpha = 0.18f),
                                     contentColor = Color.White,
                                     icon = when {
-                                        isOfflineCatalog || isOfflineBundled -> Icons.Rounded.OfflinePin
+                                        isOfflineCatalog -> Icons.Rounded.OfflinePin
                                         record.loadedFromCache -> Icons.Rounded.CloudDone
                                         else -> Icons.Rounded.AutoAwesome
                                     },
@@ -208,23 +209,25 @@ fun MedicineDetailView(
                             }
 
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = onRefreshFromAi,
-                                    enabled = !isRefreshing,
-                                    modifier = Modifier.testTag("refresh_from_ai_button"),
-                                ) {
-                                    if (isRefreshing) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                            color = Color.White,
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Refresh,
-                                            contentDescription = strings.actionRefreshAi,
-                                            tint = Color.White,
-                                        )
+                                if (hasApiKey) {
+                                    IconButton(
+                                        onClick = onRefreshFromAi,
+                                        enabled = !isRefreshing,
+                                        modifier = Modifier.testTag("refresh_from_ai_button"),
+                                    ) {
+                                        if (isRefreshing) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = Color.White,
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Refresh,
+                                                contentDescription = strings.actionRefreshAi,
+                                                tint = Color.White,
+                                            )
+                                        }
                                     }
                                 }
                                 IconButton(
@@ -367,29 +370,31 @@ fun MedicineDetailView(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            text = localizedPrice,
-                                            style = MaterialTheme.typography.labelLarge.copy(
-                                                fontFamily = if (strings.language == AppLanguage.EN) {
-                                                    JetBrainsMonoFamily
+                                    if (showPrices) {
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                text = localizedPrice,
+                                                style = MaterialTheme.typography.labelLarge.copy(
+                                                    fontFamily = if (strings.language == AppLanguage.EN) {
+                                                        JetBrainsMonoFamily
+                                                    } else {
+                                                        MaterialTheme.typography.labelLarge.fontFamily
+                                                    },
+                                                    fontWeight = FontWeight.SemiBold,
+                                                ),
+                                                color = if (alt.priceUncertain) {
+                                                    semantic.cautionText
                                                 } else {
-                                                    MaterialTheme.typography.labelLarge.fontFamily
+                                                    MaterialTheme.colorScheme.primary
                                                 },
-                                                fontWeight = FontWeight.SemiBold,
-                                            ),
-                                            color = if (alt.priceUncertain) {
-                                                semantic.cautionText
-                                            } else {
-                                                MaterialTheme.colorScheme.primary
-                                            },
-                                        )
-                                        Text(
-                                            text = strings.labelApproxMrp,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
+                                            )
+                                            Text(
+                                                text = strings.labelApproxMrp,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
                                     }
                                 }
                                 if (idx < filteredAlternatives.lastIndex) {
@@ -500,7 +505,7 @@ fun MedicineDetailView(
                     }
                 }
 
-                if (!detail.pregnancyCategory.isNullOrBlank() || !detail.sideEffects.isNullOrBlank() || !detail.contraindications.isNullOrBlank()) {
+                if (showSafetyNotes && (!detail.pregnancyCategory.isNullOrBlank() || !detail.sideEffects.isNullOrBlank() || !detail.contraindications.isNullOrBlank())) {
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
                         shape = RoundedCornerShape(18.dp),
@@ -511,29 +516,30 @@ fun MedicineDetailView(
                             modifier = Modifier.padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
+                            val isBn = strings.language == AppLanguage.BN
                             Text(
-                                text = if (strings.language == AppLanguage.BN) "নিরাপত্তা ও সতর্কতা" else "Safety Notes",
+                                text = if (isBn) "নিরাপত্তা ও সতর্কতা" else "Safety Notes",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             if (!detail.pregnancyCategory.isNullOrBlank()) {
                                 Text(
-                                    text = "Pregnancy: ${detail.pregnancyCategory}",
+                                    text = "${if (isBn) "গর্ভাবস্থায়" else "Pregnancy"}: ${detail.pregnancyCategory}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             if (!detail.contraindications.isNullOrBlank()) {
                                 Text(
-                                    text = "Precautions / Contraindications: ${detail.contraindications}",
+                                    text = "${if (isBn) "সতর্কতা / নিষেধাজ্ঞা" else "Precautions / Contraindications"}: ${detail.contraindications}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             if (!detail.sideEffects.isNullOrBlank()) {
                                 Text(
-                                    text = "Side effects: ${detail.sideEffects}",
+                                    text = "${if (isBn) "পার্শ্বপ্রতিক্রিয়া" else "Side effects"}: ${detail.sideEffects}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

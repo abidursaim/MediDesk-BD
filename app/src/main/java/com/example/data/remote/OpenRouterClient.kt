@@ -1,8 +1,13 @@
 package com.example.data.remote
 
+import com.example.data.model.AiChatMessage
+import com.example.data.model.AiGuidedResponse
+import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
 import com.example.data.model.LookupError
 import com.example.data.model.MedicineDetailPayload
+import com.example.data.model.ModelPreset
+import com.example.data.model.OpenRouterPresets
 import com.example.data.model.VariantSearchPayload
 import com.example.data.model.VariantSuggestion
 import com.squareup.moshi.Moshi
@@ -36,6 +41,7 @@ class OpenRouterClient(
 
     private val variantAdapter = moshi.adapter(VariantSearchPayload::class.java)
     private val detailAdapter = moshi.adapter(MedicineDetailPayload::class.java)
+    private val guidedAdapter = moshi.adapter(AiGuidedResponse::class.java)
 
     suspend fun findVariants(
         query: String,
@@ -46,9 +52,9 @@ class OpenRouterClient(
             Rules:
             - Never invent fake brand names or fake strengths.
             - List real, widely marketed strengths and dosage forms available in Bangladesh for the queried brand OR generic name.
-            - If the user enters a generic name (e.g., Montelukast, Paracetamol, Esomeprazole), list the most prominent Bangladeshi representative brand or the generic itself across each available strength and dosage form.
+            - If the user enters a generic name (e.g., Montelukast, Paracetamol, Esomeprazole), list prominent Bangladeshi representative brands across each available strength and dosage form.
             - Include manufacturer name when known (e.g., Square, Beximco, Incepta, Renata, ACME, Opsonin, Healthcare, Aristopharma, Drug International, SK+F).
-            - Include approximate unit price in BDT only if reasonably known (format like "৳16.00/pc" or omit/null if uncertain).
+            - Include approximate unit price in BDT only if reasonably known (format like "৳16.00/pc" or null if uncertain).
             - Return ONLY valid JSON with this exact schema:
             {
               "query": "string",
@@ -69,7 +75,10 @@ class OpenRouterClient(
 
         val userPrompt = "List all available strengths and dosage forms in Bangladesh for: \"${query.trim()}\""
 
-        return when (val raw = executeChatCompletion(systemPrompt, userPrompt, settings)) {
+        return when (val raw = executeChatCompletion(
+            messages = listOf("system" to systemPrompt, "user" to userPrompt),
+            settings = settings,
+        )) {
             is ApiResult.Failure -> raw
             is ApiResult.Success -> {
                 try {
@@ -92,21 +101,25 @@ class OpenRouterClient(
         }
     }
 
+    /**
+     * Brand / Generic detailed lookup via OpenRouter.
+     * Enforces structured output order: 1. Medicine List (`alternatives`), 2. Medicine Reasons Brief (`uses`), 3. Dosage (`adultDose`, `childDose`).
+     */
     suspend fun getMedicineDetail(
         variant: VariantSuggestion,
         settings: AppSettings,
     ): ApiResult<MedicineDetailPayload> {
         val systemPrompt = """
             You are MediDesk BD, a strict clinical pharmacy counter reference for Bangladesh (DGDA / Bangladeshi pharmaceutical brands, inspired by DIMS).
+            Output must strictly follow this structure & priority order in JSON:
+            1. Medicine List ("alternatives"): Real Bangladeshi pharmaceutical brands with the EXACT SAME active generic ingredient, strength, and dosage form (with company & approx BDT MRP).
+            2. Medicine Reasons Brief ("uses"): 2 to 4 concise, plain-language clinical reasons/indications.
+            3. Dosage ("adultDose" & "childDose"): Standard adult dosage, frequency, timing; and pediatric dosage ONLY if safe & standard (otherwise isAvailable: false and "Not recommended / Consult a physician for pediatric dosing.").
+
             Rules:
-            - Focus strictly on the Bangladeshi pharmaceutical market.
-            - NEVER invent fake brand names. Only list real Bangladeshi pharmaceutical brands with the EXACT SAME active generic ingredient, strength, and dosage form.
-            - Include accurate pharmaceutical company names (e.g., Square Pharmaceuticals, Beximco Pharma, Incepta, Renata, ACME, Opsonin, Healthcare Pharmaceuticals, Aristopharma, SK+F, Drug International, Radiant, Popular).
-            - Clearly mark uncertain unit prices by setting "priceUncertain": true and using "approxMrpBdt": "Est. ~৳X.XX/pc" or "Price unavailable".
-            - Keep "uses" concise: 2 to 4 plain-language bullets suitable for quick counter reference.
-            - For "adultDose": provide standard daily dosage, frequency, and timing.
-            - For "childDose": provide age-based pediatric dosing ONLY if standard and safe for this generic & strength. Otherwise set "isAvailable": false and "summary": "Not recommended / Consult a physician for pediatric dosing."
-            - Language rule: ${if (settings.language == com.example.data.model.AppLanguage.BN) "Write 'uses', 'adultDose', 'childDose', and 'dataNote' in clear, natural Bengali (বাংলা), while keeping brand names, generic names, strengths, and company names in English for accurate pharmacy dispensing." else "Write all text in clear, plain English."}
+            - NEVER invent fake brand names or manufacturers.
+            - Clearly mark uncertain unit prices with "priceUncertain": true and "approxMrpBdt": "Est. ~৳X.XX/pc" or "Price unavailable".
+            - Language rule: ${if (settings.language == AppLanguage.BN) "Write 'uses', 'adultDose', 'childDose', and 'dataNote' in clear, natural Bengali (বাংলা), while keeping brand names, generic names, strengths, and company names in English for accurate pharmacy dispensing." else "Write all text in clear, plain English."}
             - Return ONLY valid JSON with this exact schema:
             {
               "searchedBrand": "string",
@@ -119,7 +132,7 @@ class OpenRouterClient(
                   "brandName": "string",
                   "strengthAndForm": "string",
                   "company": "string",
-                  "approxMrpBdt": "string (e.g., ৳16.00/pc or Price unavailable)",
+                  "approxMrpBdt": "string",
                   "priceUncertain": true
                 }
               ],
@@ -142,7 +155,7 @@ class OpenRouterClient(
         """.trimIndent()
 
         val userPrompt = buildString {
-            append("Provide the complete MediDesk BD pharmacy sheet for:\n")
+            append("Provide the complete MediDesk BD structured pharmacy sheet (1. Medicine list, 2. Reasons brief, 3. Dosage) for:\n")
             append("Brand: ${variant.brandName}\n")
             if (variant.genericName.isNotBlank()) append("Generic: ${variant.genericName}\n")
             if (variant.strength.isNotBlank()) append("Strength: ${variant.strength}\n")
@@ -150,7 +163,10 @@ class OpenRouterClient(
             if (variant.manufacturer.isNotBlank()) append("Manufacturer: ${variant.manufacturer}\n")
         }
 
-        return when (val raw = executeChatCompletion(systemPrompt, userPrompt, settings)) {
+        return when (val raw = executeChatCompletion(
+            messages = listOf("system" to systemPrompt, "user" to userPrompt),
+            settings = settings,
+        )) {
             is ApiResult.Failure -> raw
             is ApiResult.Success -> {
                 try {
@@ -175,9 +191,217 @@ class OpenRouterClient(
         }
     }
 
+    /**
+     * Automatically guides OpenRouter for "Search via AI" (disease OR brand/generic):
+     *  - For a specific disease/condition: First Medicine List -> Second Dosage.
+     *  - For a brand/generic medicine: First Medicine List -> Second Reasons Brief -> Third Dosage.
+     */
+    suspend fun searchWithAi(
+        query: String,
+        settings: AppSettings,
+    ): ApiResult<AiGuidedResponse> {
+        val systemPrompt = buildGuidedSystemPrompt(settings.language)
+        val userPrompt = "User pharmacy query: \"${query.trim()}\". Classify automatically whether this is a 'disease' or a 'medicine' (brand/generic) and respond with the exact structured JSON order."
+        return executeGuidedQuery(
+            messages = listOf("system" to systemPrompt, "user" to userPrompt),
+            fallbackTitle = query.trim(),
+            settings = settings,
+        )
+    }
+
+    /**
+     * Multi-turn guided AI Chatbot using OpenRouter with strict structured JSON responses.
+     */
+    suspend fun sendChatMessage(
+        history: List<AiChatMessage>,
+        userMessage: String,
+        settings: AppSettings,
+    ): ApiResult<AiGuidedResponse> {
+        val systemPrompt = buildGuidedSystemPrompt(settings.language)
+        val messages = ArrayList<Pair<String, String>>()
+        messages.add("system" to systemPrompt)
+
+        // Include recent conversation turns cleanly for context without bloating prompt tokens
+        history.takeLast(8).forEach { msg ->
+            if (msg.isUser) {
+                messages.add("user" to msg.text)
+            } else {
+                val assistantContext = if (msg.structured != null) {
+                    buildString {
+                        append(msg.structured.title)
+                        if (msg.structured.summary.isNotBlank()) append(": ${msg.structured.summary}")
+                        if (msg.structured.medicines.isNotEmpty()) {
+                            append(" | Medicines: ")
+                            append(msg.structured.medicines.joinToString(", ") { "${it.brandName} (${it.genericName} ${it.strength})" })
+                        }
+                    }
+                } else {
+                    msg.text
+                }
+                messages.add("assistant" to assistantContext)
+            }
+        }
+        messages.add("user" to userMessage.trim())
+
+        return executeGuidedQuery(
+            messages = messages,
+            fallbackTitle = userMessage.trim().take(60),
+            settings = settings,
+        )
+    }
+
+    private fun buildGuidedSystemPrompt(language: AppLanguage): String {
+        val langInstruction = if (language == AppLanguage.BN) {
+            "Write 'title', 'summary', 'reasonsBrief', 'roleNote', 'adultDose', 'childDose', and 'cautionNote' in clear, natural Bengali (বাংলা), while keeping medicine brand names, generic names, strengths, and pharmaceutical company names in English for accurate pharmacy counter dispensing."
+        } else {
+            "Write all descriptive text in clear, concise, plain English."
+        }
+
+        return """
+            You are MediDesk BD, an expert Bangladeshi clinical pharmacy AI assistant (focused strictly on DGDA-registered Bangladeshi medicines).
+            You MUST automatically detect the user's question type and ALWAYS obey these exact structured response rules:
+
+            MODE A — Specific Disease / Symptom / Condition ("queryType": "disease"):
+            1. First ("medicines"): Provide a real, accurate Medicine List used in Bangladesh for that disease (top 3 to 6 options: Bangladeshi Brand Name, Generic Name, Strength, Dosage Form, Company, Approx MRP in ৳, and brief roleNote).
+            2. Second ("adultDose" & "childDose"): Provide clear standard Dosage (adult regimen + pediatric guidance or explicit caution if not recommended for children).
+            3. Leave "reasonsBrief" empty `[]` for disease queries because the user already named the disease.
+
+            MODE B — Brand or Generic Medicine Query ("queryType": "medicine"):
+            1. First ("medicines"): Provide the Bangladeshi Medicine List / equivalent brands in BD (exact generic & strength, company, approx MRP in ৳).
+            2. Second ("reasonsBrief"): Provide 2 to 4 short bullets explaining what the medicine is needed for (medicine reasons brief).
+            3. Third ("adultDose" & "childDose"): Provide standard Adult & Pediatric dosage.
+
+            MODE C — General Pharmacy Question ("queryType": "general"):
+            Provide a concise "summary", plus any relevant "medicines" and "adultDose"/"childDose" if applicable.
+
+            Safety & Accuracy Rules:
+            - NEVER invent fake Bangladeshi brand names or fake companies. Only list real DGDA-marketed brands (Square, Beximco, Incepta, Renata, ACME, Opsonin, Healthcare, Aristopharma, SK+F, Drug International, Radiant, Popular).
+            - Prescription antibiotics, steroids, and controlled drugs must include a clear Rx caution in "cautionNote".
+            - $langInstruction
+            - Return ONLY valid JSON with this exact schema:
+            {
+              "queryType": "disease | medicine | general",
+              "title": "short heading",
+              "summary": "1-2 sentence clinical overview",
+              "medicines": [
+                {
+                  "brandName": "string",
+                  "genericName": "string",
+                  "strength": "string",
+                  "dosageForm": "string",
+                  "company": "string",
+                  "approxMrpBdt": "string or null",
+                  "roleNote": "short 1-line clinical role or null"
+                }
+              ],
+              "reasonsBrief": ["bullet 1", "bullet 2"],
+              "adultDose": {
+                "isAvailable": true,
+                "summary": "string",
+                "timing": "string or null",
+                "note": "string or null"
+              },
+              "childDose": {
+                "isAvailable": true,
+                "summary": "string",
+                "timing": "string or null",
+                "note": "string or null"
+              },
+              "cautionNote": "clinical & Rx safety warning"
+            }
+        """.trimIndent()
+    }
+
+    private suspend fun executeGuidedQuery(
+        messages: List<Pair<String, String>>,
+        fallbackTitle: String,
+        settings: AppSettings,
+    ): ApiResult<AiGuidedResponse> {
+        return when (val raw = executeChatCompletion(messages, settings)) {
+            is ApiResult.Failure -> raw
+            is ApiResult.Success -> {
+                try {
+                    val cleaned = stripCodeFences(raw.data)
+                    val parsed = guidedAdapter.fromJson(cleaned)
+                        ?: return ApiResult.Failure(LookupError.Parse("Empty JSON returned by AI."))
+                    val sanitized = parsed.copy(
+                        queryType = parsed.queryType.lowercase().trim().ifBlank { "general" },
+                        title = parsed.title.ifBlank { fallbackTitle },
+                        medicines = parsed.medicines.filter {
+                            it.brandName.isNotBlank() || it.genericName.isNotBlank()
+                        },
+                        reasonsBrief = parsed.reasonsBrief.map { it.trim() }.filter { it.isNotEmpty() },
+                    )
+                    ApiResult.Success(sanitized, raw.modelUsed, raw.webGrounded)
+                } catch (e: Exception) {
+                    ApiResult.Failure(
+                        LookupError.Parse("Could not parse AI response: ${e.message ?: "malformed JSON"}"),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Queries OpenRouter's public models endpoint to update available AI model presets.
+     */
+    suspend fun fetchAvailableModels(): Result<List<ModelPreset>> = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url(OPENROUTER_MODELS_ENDPOINT)
+            .addHeader("HTTP-Referer", "https://medideskbd.app")
+            .addHeader("X-Title", "MediDesk BD")
+            .get()
+            .build()
+
+        runCatching {
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException("OpenRouter models API returned HTTP ${response.code}")
+                }
+                val root = JSONObject(response.body?.string().orEmpty())
+                val arr = root.optJSONArray("data") ?: JSONArray()
+                val availableIds = HashMap<String, String>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val id = item.optString("id")
+                    val name = item.optString("name").ifBlank { id }
+                    if (id.isNotBlank()) availableIds[id] = name
+                }
+
+                val curatedIds = listOf(
+                    "openrouter/auto" to "Default — auto-select best speed & accuracy",
+                    "google/gemini-2.5-flash" to "Fast & cost-efficient medical JSON",
+                    "deepseek/deepseek-chat" to "Strong pharmacology & generic recall",
+                    "openai/gpt-4o-mini" to "Reliable structured clinical formatting",
+                    "anthropic/claude-3.5-haiku" to "High-precision concise guidance",
+                )
+
+                val result = ArrayList<ModelPreset>()
+                result.add(
+                    ModelPreset(
+                        id = OpenRouterPresets.DEFAULT_MODEL,
+                        label = OpenRouterPresets.DEFAULT_MODEL,
+                        subtitle = curatedIds.first().second,
+                    ),
+                )
+                curatedIds.drop(1).forEach { (id, desc) ->
+                    if (availableIds.containsKey(id)) {
+                        result.add(
+                            ModelPreset(
+                                id = id,
+                                label = id,
+                                subtitle = desc,
+                            ),
+                        )
+                    }
+                }
+                if (result.size <= 1) OpenRouterPresets.presets else result
+            }
+        }
+    }
+
     private suspend fun executeChatCompletion(
-        systemPrompt: String,
-        userPrompt: String,
+        messages: List<Pair<String, String>>,
         settings: AppSettings,
     ): ApiResult<String> = withContext(Dispatchers.IO) {
         val apiKey = settings.apiKey.trim()
@@ -186,33 +410,24 @@ class OpenRouterClient(
         }
 
         val modelId = settings.effectiveModelId
-        val payload = JSONObject().apply {
-            put("model", modelId)
-            put("temperature", 0.1)
-            put(
-                "response_format",
-                JSONObject().put("type", "json_object"),
-            )
-            if (settings.webSearchEnabled) {
+        val msgArray = JSONArray().apply {
+            messages.forEach { (role, content) ->
                 put(
-                    "plugins",
-                    JSONArray().put(JSONObject().put("id", "web")),
+                    JSONObject()
+                        .put("role", role)
+                        .put("content", content),
                 )
             }
-            put(
-                "messages",
-                JSONArray()
-                    .put(
-                        JSONObject()
-                            .put("role", "system")
-                            .put("content", systemPrompt),
-                    )
-                    .put(
-                        JSONObject()
-                            .put("role", "user")
-                            .put("content", userPrompt),
-                    ),
-            )
+        }
+
+        val payload = JSONObject().apply {
+            put("model", modelId)
+            put("temperature", 0.15)
+            put("response_format", JSONObject().put("type", "json_object"))
+            if (settings.webSearchEnabled) {
+                put("plugins", JSONArray().put(JSONObject().put("id", "web")))
+            }
+            put("messages", msgArray)
         }
 
         val requestBody = payload.toString().toRequestBody(JSON_MEDIA_TYPE)
@@ -270,23 +485,27 @@ class OpenRouterClient(
         }
     }
 
-    private fun stripCodeFences(raw: String): String {
+    internal fun stripCodeFences(raw: String): String {
         val trimmed = raw.trim()
-        if (trimmed.startsWith("```")) {
+        val unfenced = if (trimmed.startsWith("```")) {
             val withoutOpening = trimmed.substringAfter("\n", trimmed)
-            return withoutOpening.removeSuffix("```").trim()
-        }
-        val start = trimmed.indexOf('{')
-        val end = trimmed.lastIndexOf('}')
-        return if (start >= 0 && end > start) {
-            trimmed.substring(start, end + 1)
+            val closingIdx = withoutOpening.indexOf("```")
+            if (closingIdx >= 0) withoutOpening.substring(0, closingIdx).trim() else withoutOpening.trim()
         } else {
             trimmed
+        }
+        val start = unfenced.indexOf('{')
+        val end = unfenced.lastIndexOf('}')
+        return if (start >= 0 && end > start) {
+            unfenced.substring(start, end + 1)
+        } else {
+            unfenced
         }
     }
 
     companion object {
         private const val OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+        private const val OPENROUTER_MODELS_ENDPOINT = "https://openrouter.ai/api/v1/models"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 }

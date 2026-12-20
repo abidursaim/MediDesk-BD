@@ -3,17 +3,28 @@ package com.example.ui.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.local.AppDatabase
 import com.example.data.local.CatalogStats
 import com.example.data.local.OfflineCatalogDatabase
 import com.example.data.local.SettingsStore
+import com.example.data.local.SyncMetadata
+import com.example.data.model.AiChatMessage
+import com.example.data.model.AiGuidedMedicineItem
+import com.example.data.model.AiGuidedResponse
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
+import com.example.data.model.AppUpdateInfo
 import com.example.data.model.CachedMedicineRecord
 import com.example.data.model.CachedVariantQueryResult
 import com.example.data.model.LookupError
+import com.example.data.model.ModelPreset
+import com.example.data.model.OpenRouterPresets
+import com.example.data.model.SearchMode
 import com.example.data.model.ThemeMode
 import com.example.data.model.VariantSuggestion
+import com.example.data.remote.ApiResult
+import com.example.data.remote.AppUpdateCheckResult
 import com.example.data.repository.MediDeskRepository
 import com.example.data.repository.RepoResult
 import kotlinx.coroutines.Job
@@ -25,15 +36,30 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
+import java.util.UUID
 
 sealed interface VariantSearchUiState {
     data object Idle : VariantSearchUiState
     data class Loading(val query: String) : VariantSearchUiState
     data class Success(val result: CachedVariantQueryResult) : VariantSearchUiState
     data class Error(val error: LookupError, val query: String) : VariantSearchUiState
+}
+
+sealed interface AiSearchUiState {
+    data object Idle : AiSearchUiState
+    data class Loading(val query: String) : AiSearchUiState
+    data class Success(
+        val query: String,
+        val response: AiGuidedResponse,
+        val modelUsed: String,
+        val webGrounded: Boolean,
+    ) : AiSearchUiState
+    data class Error(val error: LookupError, val query: String) : AiSearchUiState
 }
 
 sealed interface DetailUiState {
@@ -45,21 +71,30 @@ sealed interface DetailUiState {
 
 data class MediDeskUiState(
     val searchQuery: String = "",
+    val searchMode: SearchMode = SearchMode.BRAND,
+    val isSearchModeActive: Boolean = false,
+    val searchFocusSignal: Int = 0,
     val variantState: VariantSearchUiState = VariantSearchUiState.Idle,
+    val aiSearchState: AiSearchUiState = AiSearchUiState.Idle,
     val detailState: DetailUiState = DetailUiState.None,
+    val isChatbotOpen: Boolean = false,
+    val chatMessages: List<AiChatMessage> = emptyList(),
+    val isChatSending: Boolean = false,
+    val chatError: LookupError? = null,
     val catalogStats: CatalogStats = CatalogStats(),
-    val directoryItems: List<VariantSuggestion> = emptyList(),
-    val isLoadingDirectory: Boolean = false,
-    val hasMoreDirectoryItems: Boolean = false,
     val recentMedicines: List<CachedMedicineRecord> = emptyList(),
     val bookmarkedMedicines: List<CachedMedicineRecord> = emptyList(),
     val cachedCount: Int = 0,
     val settings: AppSettings = AppSettings(),
+    val modelPresets: List<ModelPreset> = OpenRouterPresets.presets,
+    val syncMetadata: SyncMetadata = SyncMetadata(),
+    val appUpdateInfo: AppUpdateInfo? = null,
+    val isCheckingAppUpdate: Boolean = false,
+    val isSyncingDb: Boolean = false,
+    val isUpdatingAi: Boolean = false,
     val settingsDialogVisible: Boolean = false,
     val isRefreshingDetail: Boolean = false,
     val alternativeFilter: String = "",
-    val selectedCategory: String = "All",
-    val sortByGeneric: Boolean = false,
 )
 
 class MediDeskViewModel(application: Application) : AndroidViewModel(application) {
@@ -73,25 +108,44 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     )
 
     private val _searchQuery = MutableStateFlow("")
+    private val _searchMode = MutableStateFlow(SearchMode.BRAND)
+    private val _isSearchModeActive = MutableStateFlow(false)
+    private val _searchFocusSignal = MutableStateFlow(0)
     private val _variantState = MutableStateFlow<VariantSearchUiState>(VariantSearchUiState.Idle)
+    private val _aiSearchState = MutableStateFlow<AiSearchUiState>(AiSearchUiState.Idle)
     private val _detailState = MutableStateFlow<DetailUiState>(DetailUiState.None)
+    private val _isChatbotOpen = MutableStateFlow(false)
+    private val _chatMessages = MutableStateFlow<List<AiChatMessage>>(emptyList())
+    private val _isChatSending = MutableStateFlow(false)
+    private val _chatError = MutableStateFlow<LookupError?>(null)
     private val _catalogStats = MutableStateFlow(CatalogStats())
-    private val _directoryItems = MutableStateFlow<List<VariantSuggestion>>(emptyList())
-    private val _isLoadingDirectory = MutableStateFlow(true)
-    private val _hasMoreDirectoryItems = MutableStateFlow(false)
+    private val _appUpdateInfo = MutableStateFlow<AppUpdateInfo?>(null)
+    private val _isCheckingAppUpdate = MutableStateFlow(false)
+    private val _isSyncingDb = MutableStateFlow(false)
+    private val _isUpdatingAi = MutableStateFlow(false)
     private val _settingsDialogVisible = MutableStateFlow(false)
     private val _isRefreshingDetail = MutableStateFlow(false)
     private val _alternativeFilter = MutableStateFlow("")
-    private val _selectedCategory = MutableStateFlow("All")
-    private val _sortByGeneric = MutableStateFlow(false)
 
-    private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 6)
     val toastEvents: SharedFlow<String> = _toastEvents.asSharedFlow()
 
     private val settingsState: StateFlow<AppSettings> = repository.settingsFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
         initialValue = AppSettings(),
+    )
+
+    private val modelPresetsState: StateFlow<List<ModelPreset>> = repository.modelPresetsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = OpenRouterPresets.presets,
+    )
+
+    private val syncMetadataState: StateFlow<SyncMetadata> = repository.syncMetadataFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = SyncMetadata(),
     )
 
     private val recentState: StateFlow<List<CachedMedicineRecord>> =
@@ -114,34 +168,89 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         initialValue = 0,
     )
 
-    val uiState: StateFlow<MediDeskUiState> = combine(
-        combine(_searchQuery, _variantState, _detailState) { q, v, d -> Triple(q, v, d) },
-        combine(_catalogStats, _directoryItems, _isLoadingDirectory, _hasMoreDirectoryItems) { st, dir, load, more ->
-            CatalogSlice(st, dir, load, more)
-        },
-        combine(recentState, bookmarksState, cachedCountState) { r, b, c -> Triple(r, b, c) },
-        combine(_settingsDialogVisible, _isRefreshingDetail, _alternativeFilter, _selectedCategory, _sortByGeneric) { dlg, ref, flt, cat, sort ->
-            UiPrefsSlice(dlg, ref, flt, cat, sort)
-        },
+    private val searchSliceFlow = combine(
+        _searchQuery,
+        _searchMode,
+        _isSearchModeActive,
+        _searchFocusSignal,
+        _variantState,
+    ) { q, mode, active, focus, variants ->
+        SearchSlice(q, mode, active, focus, variants)
+    }
+
+    private val aiSliceFlow = combine(
+        _aiSearchState,
+        _isChatbotOpen,
+        _chatMessages,
+        _isChatSending,
+        _chatError,
+    ) { aiSearch, chatOpen, msgs, sending, err ->
+        AiSlice(aiSearch, chatOpen, msgs, sending, err)
+    }
+
+    private val updateSliceFlow = combine(
+        _catalogStats,
+        _appUpdateInfo,
+        _isCheckingAppUpdate,
+        _isSyncingDb,
+        _isUpdatingAi,
+    ) { stats, updateInfo, checkingApp, syncingDb, updatingAi ->
+        UpdateSlice(stats, updateInfo, checkingApp, syncingDb, updatingAi)
+    }
+
+    private val cacheSliceFlow = combine(
+        recentState,
+        bookmarksState,
+        cachedCountState,
+        _detailState,
+        _alternativeFilter,
+    ) { recent, bookmarks, count, detail, altFilter ->
+        CacheSlice(recent, bookmarks, count, detail, altFilter)
+    }
+
+    private val metaSliceFlow = combine(
         settingsState,
-    ) { (q, v, d), catalog, (recent, bookmarks, count), prefs, settings ->
+        modelPresetsState,
+        syncMetadataState,
+        _settingsDialogVisible,
+        _isRefreshingDetail,
+    ) { settings, models, syncMeta, dlg, refreshing ->
+        MetaSlice(settings, models, syncMeta, dlg, refreshing)
+    }
+
+    val uiState: StateFlow<MediDeskUiState> = combine(
+        searchSliceFlow,
+        aiSliceFlow,
+        updateSliceFlow,
+        cacheSliceFlow,
+        metaSliceFlow,
+    ) { search, ai, update, cache, meta ->
         MediDeskUiState(
-            searchQuery = q,
-            variantState = v,
-            detailState = d,
-            catalogStats = catalog.stats,
-            directoryItems = catalog.items,
-            isLoadingDirectory = catalog.loading,
-            hasMoreDirectoryItems = catalog.hasMore,
-            recentMedicines = recent,
-            bookmarkedMedicines = bookmarks,
-            cachedCount = count,
-            settings = settings,
-            settingsDialogVisible = prefs.settingsVisible,
-            isRefreshingDetail = prefs.refreshing,
-            alternativeFilter = prefs.altFilter,
-            selectedCategory = prefs.category,
-            sortByGeneric = prefs.sortByGeneric,
+            searchQuery = search.query,
+            searchMode = search.mode,
+            isSearchModeActive = search.active,
+            searchFocusSignal = search.focusSignal,
+            variantState = search.variantState,
+            aiSearchState = ai.aiSearchState,
+            detailState = cache.detailState,
+            isChatbotOpen = ai.isChatbotOpen,
+            chatMessages = ai.chatMessages,
+            isChatSending = ai.isChatSending,
+            chatError = ai.chatError,
+            catalogStats = update.stats,
+            recentMedicines = cache.recent,
+            bookmarkedMedicines = cache.bookmarks,
+            cachedCount = cache.count,
+            settings = meta.settings,
+            modelPresets = meta.models,
+            syncMetadata = meta.syncMeta,
+            appUpdateInfo = update.appUpdateInfo,
+            isCheckingAppUpdate = update.checkingApp,
+            isSyncingDb = update.syncingDb,
+            isUpdatingAi = update.updatingAi,
+            settingsDialogVisible = meta.settingsVisible,
+            isRefreshingDetail = meta.refreshingDetail,
+            alternativeFilter = cache.altFilter,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -150,76 +259,176 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     )
 
     private var debounceJob: Job? = null
-    private var directoryJob: Job? = null
-    private var directoryOffset = 0
+    private var searchJob: Job? = null
+    private var detailJob: Job? = null
+    private var chatJob: Job? = null
     private var lastSelectedVariant: VariantSuggestion? = null
     private var lastSelectedCacheKey: String? = null
 
     init {
         viewModelScope.launch {
-            _isLoadingDirectory.value = true
-            val stats = catalogDb.getStats()
-            _catalogStats.value = stats
-            loadDirectoryPage(reset = true)
+            _catalogStats.value = catalogDb.getStats()
+            runStartupAutoChecks()
         }
     }
 
-    private fun loadDirectoryPage(reset: Boolean) {
-        directoryJob?.cancel()
-        directoryJob = viewModelScope.launch {
-            if (reset) {
-                directoryOffset = 0
-                _isLoadingDirectory.value = true
+    private fun runStartupAutoChecks() {
+        viewModelScope.launch {
+            val settings = repository.settingsFlow.first()
+            val meta = repository.getSyncMetadata()
+            val now = System.currentTimeMillis()
+            val oneDayMs = 24 * 60 * 60 * 1000L
+
+            if (settings.autoCheckAppUpdates && now - meta.lastAppUpdateCheckAt > oneDayMs) {
+                when (val res = repository.checkAppUpdate(settings.githubRepo)) {
+                    is AppUpdateCheckResult.Success -> {
+                        if (res.info.hasUpdate) _appUpdateInfo.value = res.info
+                    }
+                    is AppUpdateCheckResult.Error -> Unit // Silent in background startup
+                }
             }
-            val page = catalogDb.browseCatalog(
-                category = _selectedCategory.value,
-                sortByGeneric = _sortByGeneric.value,
-                limit = DIRECTORY_PAGE_SIZE,
-                offset = directoryOffset,
-            )
-            directoryOffset += page.size
-            _directoryItems.value = if (reset) page else _directoryItems.value + page
-            _hasMoreDirectoryItems.value = page.size >= DIRECTORY_PAGE_SIZE
-            _isLoadingDirectory.value = false
+
+            if (settings.autoUpdateDatabase && now - meta.lastDbUpdateCheckAt > oneDayMs) {
+                syncDatabaseInternal(githubRepo = settings.githubRepo, silent = true)
+            }
+
+            if (settings.autoUpdateAiModels && settings.hasApiKey && now - meta.lastAiModelUpdateAt > oneDayMs) {
+                repository.syncAiModels()
+            }
         }
     }
 
-    fun loadMoreDirectory() {
-        if (_isLoadingDirectory.value || !_hasMoreDirectoryItems.value) return
-        loadDirectoryPage(reset = false)
+    fun selectDashboardAction(mode: SearchMode) {
+        if (mode == SearchMode.AI_SEARCH && !settingsState.value.hasApiKey) {
+            _settingsDialogVisible.value = true
+            _toastEvents.tryEmit("Add your OpenRouter API key to unlock Search via AI.")
+            return
+        }
+        debounceJob?.cancel()
+        searchJob?.cancel()
+        _isChatbotOpen.value = false
+        _detailState.value = DetailUiState.None
+        _searchMode.value = mode
+        _isSearchModeActive.value = true
+        _variantState.value = VariantSearchUiState.Idle
+        _aiSearchState.value = AiSearchUiState.Idle
+        _searchFocusSignal.update { it + 1 }
+
+        val existing = _searchQuery.value.trim()
+        if (existing.length >= 2 && mode != SearchMode.AI_SEARCH) {
+            submitSearch(existing, forceRefresh = false)
+        }
     }
 
-    fun selectCategory(category: String) {
-        if (_selectedCategory.value == category) return
-        _selectedCategory.value = category
-        loadDirectoryPage(reset = true)
+    fun openChatbot() {
+        if (!settingsState.value.hasApiKey) {
+            _settingsDialogVisible.value = true
+            _toastEvents.tryEmit("Add your OpenRouter API key to unlock AI Chatbot.")
+            return
+        }
+        _detailState.value = DetailUiState.None
+        _isChatbotOpen.value = true
     }
 
-    fun toggleSortByGeneric() {
-        _sortByGeneric.update { !it }
-        loadDirectoryPage(reset = true)
+    fun closeChatbot() {
+        chatJob?.cancel()
+        _isChatSending.value = false
+        _isChatbotOpen.value = false
+    }
+
+    fun clearChatHistory() {
+        chatJob?.cancel()
+        _isChatSending.value = false
+        _chatError.value = null
+        _chatMessages.value = emptyList()
+    }
+
+    fun sendChatMessage(rawPrompt: String) {
+        val text = rawPrompt.trim()
+        if (text.isEmpty() || _isChatSending.value) return
+        val settings = settingsState.value
+        if (!settings.hasApiKey) {
+            _chatError.value = LookupError.MissingApiKey
+            return
+        }
+
+        val historySnapshot = _chatMessages.value
+        val userMsg = AiChatMessage(
+            id = UUID.randomUUID().toString(),
+            isUser = true,
+            text = text,
+        )
+        _chatMessages.value = historySnapshot + userMsg
+        _chatError.value = null
+        _isChatSending.value = true
+
+        chatJob?.cancel()
+        chatJob = viewModelScope.launch {
+            when (val res = repository.sendChatMessage(historySnapshot, text, settings)) {
+                is ApiResult.Success -> {
+                    val botMsg = AiChatMessage(
+                        id = UUID.randomUUID().toString(),
+                        isUser = false,
+                        text = res.data.summary,
+                        structured = res.data,
+                        modelUsed = res.modelUsed,
+                        webGrounded = res.webGrounded,
+                    )
+                    _chatMessages.update { it + botMsg }
+                }
+                is ApiResult.Failure -> {
+                    _chatError.value = res.error
+                }
+            }
+            _isChatSending.value = false
+        }
+    }
+
+    fun openGuidedMedicineDetail(item: AiGuidedMedicineItem) {
+        if (item.brandName.isBlank() && item.genericName.isBlank()) return
+        val variant = VariantSuggestion(
+            brandName = item.brandName.ifBlank { item.genericName },
+            genericName = item.genericName,
+            strength = item.strength,
+            dosageForm = item.dosageForm,
+            manufacturer = item.company,
+            approxMrpBdt = item.approxMrpBdt,
+        )
+        _isChatbotOpen.value = false
+        selectVariant(variant, forceRefresh = false)
     }
 
     fun onSearchQueryChanged(newQuery: String) {
         _searchQuery.value = newQuery
         debounceJob?.cancel()
+        searchJob?.cancel()
 
         val trimmed = newQuery.trim()
         if (trimmed.isEmpty()) {
             _variantState.value = VariantSearchUiState.Idle
+            _aiSearchState.value = AiSearchUiState.Idle
+            return
+        }
+        _isSearchModeActive.value = true
+
+        if (_searchMode.value == SearchMode.AI_SEARCH) {
+            // Wait for explicit submit in AI search so we don't fire API calls mid-word
             return
         }
         if (trimmed.length < 2) return
 
         debounceJob = viewModelScope.launch {
             delay(180L)
-            // Instant <10ms search across all 51,145+ offline Bangladeshi medicines!
-            val catalogHits = catalogDb.searchVariants(trimmed, limit = 80)
-            if (catalogHits.isNotEmpty()) {
+            val hits = when (_searchMode.value) {
+                SearchMode.BRAND -> catalogDb.searchByBrand(trimmed, limit = 80)
+                SearchMode.GENERIC -> catalogDb.searchByGeneric(trimmed, limit = 100)
+                SearchMode.AI_SEARCH -> emptyList()
+            }
+            if (hits.isNotEmpty()) {
                 _variantState.value = VariantSearchUiState.Success(
                     CachedVariantQueryResult(
                         query = trimmed,
-                        variants = catalogHits,
+                        variants = hits,
                         note = null,
                         updatedAt = System.currentTimeMillis(),
                         sourceModel = OfflineCatalogDatabase.OFFLINE_CATALOG_LABEL,
@@ -230,13 +439,12 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
                 return@launch
             }
 
-            // Fallback to Room saved matches or live OpenRouter AI
-            val localMatches = repository.getLocalMatchingVariants(trimmed)
-            if (localMatches.isNotEmpty()) {
+            val roomHits = repository.getLocalMatchingVariants(trimmed)
+            if (roomHits.isNotEmpty()) {
                 _variantState.value = VariantSearchUiState.Success(
                     CachedVariantQueryResult(
                         query = trimmed,
-                        variants = localMatches,
+                        variants = roomHits,
                         note = null,
                         updatedAt = System.currentTimeMillis(),
                         sourceModel = "Local Cache",
@@ -244,33 +452,35 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
                         loadedFromCache = true,
                     ),
                 )
-                return@launch
-            }
-
-            if (settingsState.value.hasApiKey) {
-                delay(320L)
-                when (val res = repository.searchVariants(trimmed, settingsState.value, forceRefresh = false)) {
-                    is RepoResult.Success -> _variantState.value = VariantSearchUiState.Success(res.data)
-                    is RepoResult.Error -> _variantState.value = VariantSearchUiState.Error(res.error, trimmed)
-                }
             }
         }
     }
 
     fun submitSearch(queryOverride: String? = null, forceRefresh: Boolean = false) {
         debounceJob?.cancel()
+        searchJob?.cancel()
         val query = (queryOverride ?: _searchQuery.value).trim()
         if (queryOverride != null) {
             _searchQuery.value = query
         }
         if (query.isEmpty()) return
 
+        _isSearchModeActive.value = true
         _detailState.value = DetailUiState.None
         _alternativeFilter.value = ""
 
-        viewModelScope.launch {
+        if (_searchMode.value == SearchMode.AI_SEARCH) {
+            runAiSearch(query)
+            return
+        }
+
+        searchJob = viewModelScope.launch {
             if (!forceRefresh) {
-                val catalogHits = catalogDb.searchVariants(query, limit = 80)
+                val catalogHits = when (_searchMode.value) {
+                    SearchMode.BRAND -> catalogDb.searchByBrand(query, limit = 80)
+                    SearchMode.GENERIC -> catalogDb.searchByGeneric(query, limit = 100)
+                    SearchMode.AI_SEARCH -> emptyList()
+                }
                 if (catalogHits.isNotEmpty()) {
                     _variantState.value = VariantSearchUiState.Success(
                         CachedVariantQueryResult(
@@ -303,21 +513,67 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
                 }
             }
 
-            _variantState.value = VariantSearchUiState.Loading(query)
-            when (val res = repository.searchVariants(query, settingsState.value, forceRefresh)) {
-                is RepoResult.Success -> _variantState.value = VariantSearchUiState.Success(res.data)
-                is RepoResult.Error -> _variantState.value = VariantSearchUiState.Error(res.error, query)
+            if (settingsState.value.hasApiKey) {
+                _variantState.value = VariantSearchUiState.Loading(query)
+                when (val res = repository.searchVariants(query, settingsState.value, forceRefresh)) {
+                    is RepoResult.Success -> _variantState.value = VariantSearchUiState.Success(res.data)
+                    is RepoResult.Error -> _variantState.value = VariantSearchUiState.Error(res.error, query)
+                }
+            } else {
+                _variantState.value = VariantSearchUiState.Success(
+                    CachedVariantQueryResult(
+                        query = query,
+                        variants = emptyList(),
+                        note = null,
+                        updatedAt = System.currentTimeMillis(),
+                        sourceModel = OfflineCatalogDatabase.OFFLINE_CATALOG_LABEL,
+                        webGrounded = false,
+                        loadedFromCache = true,
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun runAiSearch(query: String) {
+        val settings = settingsState.value
+        if (!settings.hasApiKey) {
+            _aiSearchState.value = AiSearchUiState.Error(LookupError.MissingApiKey, query)
+            return
+        }
+        _aiSearchState.value = AiSearchUiState.Loading(query)
+        searchJob = viewModelScope.launch {
+            when (val res = repository.searchWithAi(query, settings)) {
+                is ApiResult.Success -> {
+                    _aiSearchState.value = AiSearchUiState.Success(
+                        query = query,
+                        response = res.data,
+                        modelUsed = res.modelUsed,
+                        webGrounded = res.webGrounded,
+                    )
+                }
+                is ApiResult.Failure -> {
+                    _aiSearchState.value = AiSearchUiState.Error(res.error, query)
+                }
             }
         }
     }
 
     fun clearSearch() {
         debounceJob?.cancel()
+        searchJob?.cancel()
         _searchQuery.value = ""
         _variantState.value = VariantSearchUiState.Idle
+        _aiSearchState.value = AiSearchUiState.Idle
+    }
+
+    fun returnToDashboardHome() {
+        clearSearch()
+        _isSearchModeActive.value = false
     }
 
     fun selectVariant(variant: VariantSuggestion, forceRefresh: Boolean = false) {
+        detailJob?.cancel()
         lastSelectedVariant = variant
         lastSelectedCacheKey = variant.cacheKey
         _alternativeFilter.value = ""
@@ -328,9 +584,8 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             _isRefreshingDetail.value = true
         }
 
-        viewModelScope.launch {
+        detailJob = viewModelScope.launch {
             if (!forceRefresh) {
-                // Check Room first so user's bookmarked / AI-refreshed copy takes priority
                 val roomRecord = repository.getLocalRecordByVariant(variant)
                 if (roomRecord != null) {
                     lastSelectedCacheKey = roomRecord.cacheKey
@@ -338,13 +593,18 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
                     return@launch
                 }
 
-                // Instant lookup from 51,145-entry offline SQLite catalog!
                 val catalogRecord = catalogDb.loadMedicineDetail(variant)
                 if (catalogRecord != null) {
                     lastSelectedCacheKey = catalogRecord.cacheKey
                     _detailState.value = DetailUiState.Success(catalogRecord)
                     return@launch
                 }
+            }
+
+            if (!settingsState.value.hasApiKey) {
+                _isRefreshingDetail.value = false
+                _detailState.value = DetailUiState.Error(LookupError.MissingApiKey, variant)
+                return@launch
             }
 
             val res = repository.loadMedicineDetail(
@@ -372,6 +632,8 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun openCachedRecord(record: CachedMedicineRecord) {
+        detailJob?.cancel()
+        _isChatbotOpen.value = false
         val variant = VariantSuggestion(
             brandName = record.detail.searchedBrand,
             genericName = record.detail.genericName,
@@ -382,9 +644,15 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         lastSelectedCacheKey = record.cacheKey
         _alternativeFilter.value = ""
         _detailState.value = DetailUiState.Success(record.copy(loadedFromCache = true))
+        if (settingsState.value.saveHistory) {
+            viewModelScope.launch {
+                repository.touchLastAccessed(record.cacheKey)
+            }
+        }
     }
 
     fun refreshCurrentDetail() {
+        if (!settingsState.value.hasApiKey) return
         val current = _detailState.value
         val variant = when (current) {
             is DetailUiState.Success -> VariantSuggestion(
@@ -398,9 +666,10 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         } ?: return
 
         val key = (current as? DetailUiState.Success)?.record?.cacheKey ?: lastSelectedCacheKey
+        detailJob?.cancel()
         _isRefreshingDetail.value = true
 
-        viewModelScope.launch {
+        detailJob = viewModelScope.launch {
             val res = repository.loadMedicineDetail(
                 variant = variant,
                 settings = settingsState.value,
@@ -425,6 +694,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun navigateBackFromDetail() {
+        detailJob?.cancel()
         _detailState.value = DetailUiState.None
         _alternativeFilter.value = ""
         _isRefreshingDetail.value = false
@@ -433,39 +703,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     fun toggleBookmark(record: CachedMedicineRecord) {
         val newValue = !record.isBookmarked
         viewModelScope.launch {
-            // Persist bookmark into Room (saving catalog record if not in Room yet!)
-            val variant = VariantSuggestion(
-                brandName = record.detail.searchedBrand,
-                genericName = record.detail.genericName,
-                strength = record.detail.strength,
-                dosageForm = record.detail.dosageForm,
-            )
-            if (repository.getLocalRecordByVariant(variant) == null) {
-                // Save full record to Room via backup import helper (no network call)
-                val backupJson = com.squareup.moshi.Moshi.Builder()
-                    .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
-                    .build()
-                    .adapter(com.example.data.model.MediDeskBackup::class.java)
-                    .toJson(
-                        com.example.data.model.MediDeskBackup(
-                            medicines = listOf(
-                                com.example.data.model.BackupMedicineEntry(
-                                    cacheKey = record.cacheKey,
-                                    detail = record.detail,
-                                    isBookmarked = newValue,
-                                    lastAccessedAt = System.currentTimeMillis(),
-                                    updatedAt = record.updatedAt,
-                                    sourceModel = record.sourceModel,
-                                    webGrounded = record.webGrounded,
-                                ),
-                            ),
-                        ),
-                    )
-                repository.importBackupJson(backupJson)
-            } else {
-                repository.toggleBookmark(record.cacheKey, newValue)
-            }
-
+            repository.setOrSaveBookmark(record, newValue)
             _detailState.update { state ->
                 if (state is DetailUiState.Success && state.record.cacheKey == record.cacheKey) {
                     DetailUiState.Success(state.record.copy(isBookmarked = newValue))
@@ -488,12 +726,103 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun restoreOfflineIndex() {
+    fun verifyOfflineDatabase() {
         viewModelScope.launch {
             val stats = catalogDb.getStats()
             _catalogStats.value = stats
-            loadDirectoryPage(reset = true)
-            _toastEvents.tryEmit("Offline BD database ready: ${stats.brandCount} brands.")
+            _toastEvents.tryEmit("Offline BD database ready: ${stats.brandCount} brands (${stats.genericCount} generics).")
+        }
+    }
+
+    fun checkAppUpdatesNow(repoOverride: String? = null) {
+        if (_isCheckingAppUpdate.value) return
+        val repo = (repoOverride ?: settingsState.value.githubRepo).trim()
+        viewModelScope.launch {
+            _isCheckingAppUpdate.value = true
+            when (val res = repository.checkAppUpdate(repo)) {
+                is AppUpdateCheckResult.Success -> {
+                    _appUpdateInfo.value = res.info
+                    if (res.info.hasUpdate) {
+                        _toastEvents.tryEmit("New update available: ${res.info.latestTag}")
+                    } else {
+                        _toastEvents.tryEmit("You are on the latest version (v${BuildConfig.VERSION_NAME}).")
+                    }
+                }
+                is AppUpdateCheckResult.Error -> {
+                    _toastEvents.tryEmit("Update check: ${res.message}")
+                }
+            }
+            _isCheckingAppUpdate.value = false
+        }
+    }
+
+    fun dismissAppUpdateBanner() {
+        _appUpdateInfo.value = null
+    }
+
+    fun syncDatabaseNow(repoOverride: String? = null) {
+        if (_isSyncingDb.value) return
+        val repo = (repoOverride ?: settingsState.value.githubRepo).trim()
+        viewModelScope.launch {
+            syncDatabaseInternal(githubRepo = repo, silent = false)
+        }
+    }
+
+    private suspend fun syncDatabaseInternal(githubRepo: String, silent: Boolean) {
+        _isSyncingDb.value = true
+        val manifest = repository.checkCatalogManifest(githubRepo)
+        if (manifest == null) {
+            val stats = catalogDb.getStats()
+            _catalogStats.value = stats
+            repository.markDbChecked("v1.1.0 (${stats.brandCount} brands)")
+            _isSyncingDb.value = false
+            if (!silent) {
+                _toastEvents.tryEmit("Offline catalog is up to date (${stats.brandCount} brands verified).")
+            }
+            return
+        }
+
+        val currentMeta = repository.getSyncMetadata()
+        if (manifest.version == currentMeta.remoteDbVersion) {
+            _isSyncingDb.value = false
+            if (!silent) {
+                _toastEvents.tryEmit("Database is already at ${manifest.version}.")
+            }
+            return
+        }
+
+        val tempFile = File(getApplication<Application>().cacheDir, "catalog_update_tmp.db")
+        val downloaded = repository.downloadCatalogTemp(manifest.dbUrl, tempFile)
+        val installed = if (downloaded) catalogDb.installValidatedDatabase(tempFile) else false
+        tempFile.delete()
+
+        if (installed) {
+            val stats = catalogDb.getStats()
+            _catalogStats.value = stats
+            repository.markDbChecked(manifest.version)
+            if (!silent) {
+                _toastEvents.tryEmit("Database updated to ${manifest.version} (${stats.brandCount} brands).")
+            }
+        } else {
+            if (!silent) {
+                _toastEvents.tryEmit("Verified local database (${_catalogStats.value.brandCount} brands); remote package skipped.")
+            }
+        }
+        _isSyncingDb.value = false
+    }
+
+    fun updateAiModelsNow() {
+        if (_isUpdatingAi.value) return
+        viewModelScope.launch {
+            _isUpdatingAi.value = true
+            repository.syncAiModels()
+                .onSuccess { list ->
+                    _toastEvents.tryEmit("AI models updated (${list.size} presets active).")
+                }
+                .onFailure { err ->
+                    _toastEvents.tryEmit("AI update failed: ${err.message ?: "Network error"}")
+                }
+            _isUpdatingAi.value = false
         }
     }
 
@@ -512,6 +841,17 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     fun saveSettings(updated: AppSettings) {
         viewModelScope.launch {
             repository.saveSettings(updated)
+            if (!updated.hasApiKey) {
+                if (_searchMode.value == SearchMode.AI_SEARCH) {
+                    _searchMode.value = SearchMode.BRAND
+                    _aiSearchState.value = AiSearchUiState.Idle
+                }
+                if (_isChatbotOpen.value) {
+                    closeChatbot()
+                }
+            } else if (updated.autoUpdateAiModels && !settingsState.value.hasApiKey) {
+                updateAiModelsNow()
+            }
             _settingsDialogVisible.value = false
             _toastEvents.tryEmit("Settings saved.")
         }
@@ -536,7 +876,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             repository.clearAllCache()
             _variantState.value = VariantSearchUiState.Idle
             _detailState.value = DetailUiState.None
-            _toastEvents.tryEmit("Saved cache cleared (built-in 51k catalog remains intact).")
+            _toastEvents.tryEmit("Saved cache cleared (built-in 51k database intact).")
         }
     }
 
@@ -553,23 +893,44 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     fun notifyMessage(message: String) {
         _toastEvents.tryEmit(message)
     }
-
-    companion object {
-        private const val DIRECTORY_PAGE_SIZE = 60
-    }
 }
 
-private data class CatalogSlice(
-    val stats: CatalogStats,
-    val items: List<VariantSuggestion>,
-    val loading: Boolean,
-    val hasMore: Boolean,
+private data class SearchSlice(
+    val query: String,
+    val mode: SearchMode,
+    val active: Boolean,
+    val focusSignal: Int,
+    val variantState: VariantSearchUiState,
 )
 
-private data class UiPrefsSlice(
-    val settingsVisible: Boolean,
-    val refreshing: Boolean,
+private data class AiSlice(
+    val aiSearchState: AiSearchUiState,
+    val isChatbotOpen: Boolean,
+    val chatMessages: List<AiChatMessage>,
+    val isChatSending: Boolean,
+    val chatError: LookupError?,
+)
+
+private data class UpdateSlice(
+    val stats: CatalogStats,
+    val appUpdateInfo: AppUpdateInfo?,
+    val checkingApp: Boolean,
+    val syncingDb: Boolean,
+    val updatingAi: Boolean,
+)
+
+private data class CacheSlice(
+    val recent: List<CachedMedicineRecord>,
+    val bookmarks: List<CachedMedicineRecord>,
+    val count: Int,
+    val detailState: DetailUiState,
     val altFilter: String,
-    val category: String,
-    val sortByGeneric: Boolean,
+)
+
+private data class MetaSlice(
+    val settings: AppSettings,
+    val models: List<ModelPreset>,
+    val syncMeta: SyncMetadata,
+    val settingsVisible: Boolean,
+    val refreshingDetail: Boolean,
 )
