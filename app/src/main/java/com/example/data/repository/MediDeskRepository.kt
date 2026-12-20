@@ -405,7 +405,7 @@ class MediDeskRepository(
     suspend fun importBackupJson(json: String): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val backup = backupAdapter.fromJson(json)
-                ?: throw IllegalArgumentException("File does not contain valid MediDesk BD backup data.")
+                ?: throw IllegalArgumentException("File does not contain valid MediDesk backup data.")
             val medicineEntities = backup.medicines
                 .filter { it.cacheKey.isNotBlank() && (it.detail.searchedBrand.isNotBlank() || it.detail.genericName.isNotBlank()) }
                 .map { entry ->

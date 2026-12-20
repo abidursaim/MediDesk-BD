@@ -8,6 +8,10 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+base {
+  archivesName.set("MediDesk")
+}
+
 android {
   namespace = "com.example"
   compileSdk { version = release(37) { minorApiLevel = 0 } }
@@ -16,8 +20,8 @@ android {
     applicationId = "com.aistudio.medideskbd.rxmbtq"
     minSdk = 24
     targetSdk = 37
-    versionCode = 2
-    versionName = "1.2.0"
+    versionCode = 3
+    versionName = "1.3.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

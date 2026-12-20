@@ -413,6 +413,9 @@ fun GuidedAiResultCard(
     val semantic = LocalMediDeskColors.current
     val isMedicineQuery = response.queryType.equals("medicine", ignoreCase = true)
 
+    val normalMeds = response.resolvedNormalMedicines
+    val intenseMeds = response.resolvedIntenseMedicines
+
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(18.dp),
@@ -463,104 +466,41 @@ fun GuidedAiResultCard(
                 }
             }
 
-            // SECTION 1 (Always First): Medicine List
-            if (response.medicines.isNotEmpty()) {
+            // SECTION 1: Normal Medicine Usage (Common Brands)
+            if (normalMeds.isNotEmpty()) {
                 HorizontalDivider(color = semantic.subtleDivider)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Medication,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = strings.aiMedicineListHeading,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                    Surface(
-                        color = MaterialTheme.colorScheme.background,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, semantic.cardBorder),
-                    ) {
-                        Column {
-                            response.medicines.forEachIndexed { idx, item ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onOpenMedicine(item) }
-                                        .padding(horizontal = 12.dp, vertical = 11.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = listOf(item.brandName, item.strength, item.dosageForm)
-                                                .filter { it.isNotBlank() }
-                                                .joinToString(" "),
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                        val metaLine = listOf(item.genericName, item.company)
-                                            .filter { it.isNotBlank() }
-                                            .joinToString(" · ")
-                                        if (metaLine.isNotBlank()) {
-                                            Text(
-                                                text = metaLine,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        if (!item.roleNote.isNullOrBlank()) {
-                                            Text(
-                                                text = item.roleNote,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.primary,
-                                            )
-                                        }
-                                    }
-                                    if (showPrices && !item.approxMrpBdt.isNullOrBlank()) {
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = MedicineBnLocalizer.localizePrice(item.approxMrpBdt, strings.language),
-                                            style = MaterialTheme.typography.labelMedium.copy(
-                                                fontFamily = if (strings.language == AppLanguage.EN) {
-                                                    JetBrainsMonoFamily
-                                                } else {
-                                                    MaterialTheme.typography.labelMedium.fontFamily
-                                                },
-                                            ),
-                                            color = MaterialTheme.colorScheme.primary,
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = Icons.Rounded.ChevronRight,
-                                        contentDescription = "Inspect ${item.brandName}",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                                if (idx < response.medicines.lastIndex) {
-                                    HorizontalDivider(color = semantic.subtleDivider)
-                                }
-                            }
-                        }
-                    }
-                }
+                GuidedMedicineListSection(
+                    heading = strings.aiNormalMedicineHeading,
+                    items = normalMeds,
+                    showPrices = showPrices,
+                    isIntense = false,
+                    onOpenMedicine = onOpenMedicine,
+                )
             }
 
-            // SECTION 2 (For Brand/Generic searches): Medicine Reasons Brief
+            // SECTION 2: Intense / Strong Medicines (Disease & severe escalation)
+            if (intenseMeds.isNotEmpty()) {
+                HorizontalDivider(color = semantic.subtleDivider)
+                GuidedMedicineListSection(
+                    heading = strings.aiIntenseMedicineHeading,
+                    items = intenseMeds,
+                    showPrices = showPrices,
+                    isIntense = true,
+                    onOpenMedicine = onOpenMedicine,
+                )
+            }
+
+            // Optional Reasons Brief (when asking about a specific Brand/Generic medicine)
             if (isMedicineQuery && response.reasonsBrief.isNotEmpty()) {
                 HorizontalDivider(color = semantic.subtleDivider)
+                val reasonsTitle = if (intenseMeds.isNotEmpty()) {
+                    if (strings.language == AppLanguage.BN) "৩. ব্যবহারের কারণ" else "3. Medicine Reasons Brief"
+                } else {
+                    strings.aiReasonsHeading
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = strings.aiReasonsHeading,
+                        text = reasonsTitle,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -588,15 +528,20 @@ fun GuidedAiResultCard(
                 }
             }
 
-            // SECTION 2 (Disease) / SECTION 3 (Brand/Generic): Dosage Guide
+            // SECTION 3 (Last): Brief Dosage Guide
             val hasAdultDose = response.adultDose.summary.isNotBlank()
             val hasChildDose = response.childDose.summary.isNotBlank()
             if (hasAdultDose || hasChildDose) {
                 HorizontalDivider(color = semantic.subtleDivider)
-                val dosageHeading = if (isMedicineQuery && response.reasonsBrief.isNotEmpty()) {
-                    if (strings.language == AppLanguage.BN) "৩. ডোজ নির্দেশিকা" else "3. Dosage Guide"
+                val stepNumber = when {
+                    intenseMeds.isNotEmpty() && isMedicineQuery && response.reasonsBrief.isNotEmpty() -> 4
+                    intenseMeds.isNotEmpty() || (isMedicineQuery && response.reasonsBrief.isNotEmpty()) -> 3
+                    else -> 2
+                }
+                val dosageHeading = if (strings.language == AppLanguage.BN) {
+                    "$stepNumber. ${strings.aiDosageHeading}"
                 } else {
-                    if (strings.language == AppLanguage.BN) "২. ডোজ নির্দেশিকা" else "2. Dosage Guide"
+                    "$stepNumber. ${strings.aiDosageHeading}"
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -740,3 +685,130 @@ private fun MiniDoseBlock(
         }
     }
 }
+
+@Composable
+private fun GuidedMedicineListSection(
+    heading: String,
+    items: List<AiGuidedMedicineItem>,
+    showPrices: Boolean,
+    isIntense: Boolean,
+    onOpenMedicine: (AiGuidedMedicineItem) -> Unit,
+) {
+    val semantic = LocalMediDeskColors.current
+    val strings = LocalStrings.current
+    val headingColor = if (isIntense) semantic.cautionText else MaterialTheme.colorScheme.onSurface
+    val cardBg = if (isIntense) semantic.cautionBg.copy(alpha = 0.45f) else MaterialTheme.colorScheme.background
+    val cardBorder = if (isIntense) semantic.cautionText.copy(alpha = 0.25f) else semantic.cardBorder
+    val badgeBg = if (isIntense) semantic.cautionBg else MaterialTheme.colorScheme.primaryContainer
+    val badgeIconTint = if (isIntense) semantic.cautionText else MaterialTheme.colorScheme.primary
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = if (isIntense) Icons.Rounded.WarningAmber else Icons.Rounded.Medication,
+                contentDescription = null,
+                tint = badgeIconTint,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = heading,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = headingColor,
+            )
+        }
+        items.forEachIndexed { index, item ->
+            val displayForm = MedicineBnLocalizer.localizeDosageForm(item.dosageForm, strings.language)
+            val displayPrice = item.approxMrpBdt?.let { MedicineBnLocalizer.localizePrice(it, strings.language) }
+            Surface(
+                color = cardBg,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, cardBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(if (isIntense) "guided_intense_medicine_$index" else "guided_medicine_$index")
+                    .clickable { onOpenMedicine(item) },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        color = badgeBg,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isIntense) Icons.Rounded.WarningAmber else Icons.Rounded.Medication,
+                                contentDescription = null,
+                                tint = badgeIconTint,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = listOf(item.brandName, item.strength, displayForm)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" • "),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val meta = listOf(item.genericName, item.company)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" • ")
+                        if (meta.isNotBlank()) {
+                            Text(
+                                text = meta,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (!item.roleNote.isNullOrBlank()) {
+                            Text(
+                                text = item.roleNote,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isIntense) semantic.cautionText else MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    if (showPrices && !displayPrice.isNullOrBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(8.dp),
+                        ) {
+                            Text(
+                                text = displayPrice,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+

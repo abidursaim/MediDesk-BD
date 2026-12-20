@@ -39,7 +39,7 @@ class AppUpdaterClient {
         val request = Request.Builder()
             .url("https://api.github.com/repos/$repo/releases/latest")
             .addHeader("Accept", "application/vnd.github+json")
-            .addHeader("User-Agent", "MediDeskBD-Android/${BuildConfig.VERSION_NAME}")
+            .addHeader("User-Agent", "MediDesk-Android/${BuildConfig.VERSION_NAME}")
             .build()
 
         runCatching {
@@ -64,7 +64,7 @@ class AppUpdaterClient {
         val request = Request.Builder()
             .url("https://api.github.com/repos/$repo/releases?per_page=3")
             .addHeader("Accept", "application/vnd.github+json")
-            .addHeader("User-Agent", "MediDeskBD-Android/${BuildConfig.VERSION_NAME}")
+            .addHeader("User-Agent", "MediDesk-Android/${BuildConfig.VERSION_NAME}")
             .build()
         return runCatching {
             httpClient.newCall(request).execute().use { response ->
@@ -128,7 +128,7 @@ class AppUpdaterClient {
         val manifestUrl = "https://raw.githubusercontent.com/$repo/main/catalog_manifest.json"
         val req = Request.Builder()
             .url(manifestUrl)
-            .addHeader("User-Agent", "MediDeskBD-Android/${BuildConfig.VERSION_NAME}")
+            .addHeader("User-Agent", "MediDesk-Android/${BuildConfig.VERSION_NAME}")
             .build()
 
         runCatching {
@@ -147,7 +147,7 @@ class AppUpdaterClient {
     suspend fun downloadCatalogToTempFile(url: String, destFile: File): Boolean = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url(url)
-            .addHeader("User-Agent", "MediDeskBD-Android/${BuildConfig.VERSION_NAME}")
+            .addHeader("User-Agent", "MediDesk-Android/${BuildConfig.VERSION_NAME}")
             .build()
         runCatching {
             httpClient.newCall(req).execute().use { res ->

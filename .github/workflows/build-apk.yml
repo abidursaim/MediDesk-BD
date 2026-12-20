@@ -1,4 +1,4 @@
-name: Build & Release MediDesk BD APK
+name: Build & Release MediDesk APK
 
 on:
   push:
@@ -19,7 +19,7 @@ on:
         default: false
         type: boolean
       publish_release:
-        description: "Create/update the GitHub Release with the built APK(s)"
+        description: "Create/update the versioned GitHub Release with the built APK(s)"
         required: false
         default: true
         type: boolean
@@ -33,7 +33,7 @@ permissions:
 
 jobs:
   build-apk:
-    name: Build APK & Release to GitHub
+    name: Build Versioned APK & Release to GitHub
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -41,6 +41,24 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Extract app version metadata
+        id: app_meta
+        shell: bash
+        run: |
+          APP_VERSION=$(sed -nE 's/.*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)
+          APP_CODE=$(sed -nE 's/.*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' app/build.gradle.kts | head -n 1)
+          if [ -z "$APP_VERSION" ]; then
+            APP_VERSION="1.3.0"
+          fi
+          if [ -z "$APP_CODE" ]; then
+            APP_CODE="3"
+          fi
+          TAG_VERSION="v${APP_VERSION#v}"
+          echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "version_code=$APP_CODE" >> "$GITHUB_OUTPUT"
+          echo "tag_name=$TAG_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building MediDesk v${APP_VERSION} (versionCode ${APP_CODE}) -> Release tag ${TAG_VERSION}"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -103,7 +121,7 @@ jobs:
             gradle assembleDebug --stacktrace
           fi
 
-      - name: Run Unit Tests
+      - name: Run Unit & Robolectric Tests
         run: |
           if [ -f "./gradlew" ] && [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
             ./gradlew testDebugUnitTest --stacktrace
@@ -126,7 +144,7 @@ jobs:
             echo "can_sign=true" >> "$GITHUB_OUTPUT"
           else
             echo "can_sign=false" >> "$GITHUB_OUTPUT"
-            echo "Release signing secrets not configured; publishing signed debug APK."
+            echo "Release signing secrets not configured; publishing versioned debug APK."
           fi
 
       - name: Build Signed Release APK
@@ -143,15 +161,36 @@ jobs:
             gradle assembleRelease --stacktrace
           fi
 
-      - name: Verify generated APKs
+      - name: Package versioned APKs & checksums
+        shell: bash
         run: |
-          ls -lh app/build/outputs/apk/*/*.apk
+          set -euo pipefail
+          VERSION="${{ steps.app_meta.outputs.version }}"
+          mkdir -p release-apks
 
-      - name: Upload APK Artifacts
+          DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 2 -type f -name "*.apk" | head -n 1 || true)
+          if [ -z "$DEBUG_APK" ]; then
+            echo "ERROR: No debug APK found in app/build/outputs/apk/debug"
+            exit 1
+          fi
+          cp "$DEBUG_APK" "release-apks/MediDesk-v${VERSION}-debug.apk"
+
+          if [ "${{ steps.release_check.outputs.can_sign }}" = "true" ]; then
+            RELEASE_APK=$(find app/build/outputs/apk/release -maxdepth 2 -type f -name "*.apk" | head -n 1 || true)
+            if [ -n "$RELEASE_APK" ]; then
+              cp "$RELEASE_APK" "release-apks/MediDesk-v${VERSION}-release.apk"
+            fi
+          fi
+
+          (cd release-apks && sha256sum *.apk > SHA256SUMS.txt)
+          ls -lh release-apks/
+          cat release-apks/SHA256SUMS.txt
+
+      - name: Upload Versioned APK Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: MediDesk-BD-APKs
-          path: app/build/outputs/apk/**/*.apk
+          name: MediDesk-v${{ steps.app_meta.outputs.version }}-APKs
+          path: release-apks/*
           if-no-files-found: error
           retention-days: 90
 
@@ -159,34 +198,40 @@ jobs:
         if: always()
         run: rm -f my-upload-key.jks
 
-      - name: Publish Versioned GitHub Release (tags)
+      - name: Publish Versioned GitHub Release (pushed v* tag)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: MediDesk ${{ github.ref_name }}
           generate_release_notes: true
           make_latest: "true"
           overwrite_files: true
-          files: app/build/outputs/apk/**/*.apk
+          files: release-apks/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Publish Latest GitHub Release (main / master / manual)
+      - name: Publish Versioned GitHub Release (branch push / manual)
         if: >-
           !startsWith(github.ref, 'refs/tags/v') &&
           github.event_name != 'pull_request' &&
           (github.event_name != 'workflow_dispatch' || inputs.publish_release == true)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
+          tag_name: ${{ steps.app_meta.outputs.tag_name }}
           target_commitish: ${{ github.sha }}
-          name: MediDesk BD (Latest Build)
+          name: MediDesk ${{ steps.app_meta.outputs.tag_name }}
           body: |
-            Automated APK build from `${{ github.sha }}` on `${{ github.ref_name }}`.
+            Automated versioned APK build for **MediDesk ${{ steps.app_meta.outputs.tag_name }}** (`versionCode ${{ steps.app_meta.outputs.version_code }}`) from commit `${{ github.sha }}` (`${{ github.ref_name }}`).
 
-            Includes the bundled offline Bangladeshi medicine database (51,145+ brands, 2,688 generics, 526 companies), English & Bengali (`বাংলা`) UI, gated OpenRouter AI Search & Chatbot, and automatic update checks.
+            ### Highlights
+            - Built-in offline medicine catalog (51,145+ brands, 2,688 generics, 526 companies) with one-tap **Update DB** button on the Dashboard
+            - Brand Search prioritizes large **Brand Name** then **Generic Name**; Generic Search shows large **Generic Name** with **Medicine List** only
+            - Guided **Search via AI** & **AI Chatbot** (unlocked after adding an OpenRouter API key) following **1. Normal Medicine Usage (Common Brands) → 2. Intense Medicines → 3. Brief Dosage**
+            - Price tags (`৳`) enabled by default with toggle in Settings + English & Bengali (`বাংলা`) UI
+          generate_release_notes: true
           make_latest: "true"
           prerelease: false
           overwrite_files: true
-          files: app/build/outputs/apk/**/*.apk
+          files: release-apks/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

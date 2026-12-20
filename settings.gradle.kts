@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "MediDesk BD"
+rootProject.name = "MediDesk"
 
 include(":app")

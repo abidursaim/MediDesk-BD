@@ -1,6 +1,6 @@
 {
-  "name": "MediDesk BD",
-  "description": "Fast pharmacy counter medicine lookup and generic alternative finder tailored for Bangladesh.",
+  "name": "MediDesk",
+  "description": "Fast pharmacy counter medicine lookup and generic alternative finder.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

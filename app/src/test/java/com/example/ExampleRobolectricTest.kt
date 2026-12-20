@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -28,10 +29,34 @@ class ExampleRobolectricTest {
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun `read string from context`() {
+    fun `read string from context and verify app renamed to MediDesk`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertTrue("Expected non-blank app_name", appName.isNotBlank())
+        assertEquals("MediDesk", appName)
+    }
+
+    @Test
+    fun `dashboard exposes Update DB quick action and About Developer dialog`() {
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dashboard_update_db_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("dashboard_about_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("about_developer_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("about_developer_name", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("about_done_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("about_developer_dialog").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `footer disclaimer is removable via top-right cross button`() {
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("disclaimer_footer").assertIsDisplayed()
+        composeRule.onNodeWithTag("dismiss_disclaimer_button").assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 3_000) {
+            composeRule.onAllNodesWithTag("disclaimer_footer").fetchSemanticsNodes().isEmpty()
+        }
+        assertEquals(0, composeRule.onAllNodesWithTag("disclaimer_footer").fetchSemanticsNodes().size)
     }
 
     @Test
@@ -57,7 +82,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `brand search opens variant list and detail view`() {
+    fun `brand search shows brand large first then generic in detail view`() {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("big_btn_brand_search").performClick()
         composeRule.onNodeWithTag("medicine_search_input").performTextInput("Monas")
@@ -71,7 +96,30 @@ class ExampleRobolectricTest {
         composeRule.waitUntil(timeoutMillis = 10_000) {
             composeRule.onAllNodesWithTag("medicine_detail_dashboard").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("medicine_detail_dashboard").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_hero_brand_heading").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_hero_generic_sub").assertIsDisplayed()
+    }
+
+    @Test
+    fun `generic search shows generic header and medicine list only`() {
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("big_btn_generic_search").performClick()
+        composeRule.onNodeWithTag("medicine_search_input").performTextInput("Montelukast")
+        composeRule.onNodeWithTag("medicine_search_submit_button").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("generic_group_header").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onAllNodesWithTag("generic_group_header")[0].assertIsDisplayed()
+        composeRule.onNodeWithTag("variant_card_0").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("medicine_detail_dashboard").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("detail_hero_generic_heading").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("detail_hero_brand_heading").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("Dosage Guide").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("Medicine Reasons Brief").fetchSemanticsNodes().size)
     }
 
     @Test

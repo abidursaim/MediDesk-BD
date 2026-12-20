@@ -537,7 +537,7 @@ class OfflineCatalogDatabase(private val context: Context) {
             adultDose = adultDose,
             childDose = childDose,
             dataNote = buildString {
-                append("Offline BD Database (MedEx + DGDA + medicinedb MIT)")
+                append("Offline Medicine Database (MedEx + DGDA + medicinedb MIT)")
                 if (brandRow.dar.isNotBlank()) append(" • DAR: ${brandRow.dar}")
             },
             dar = brandRow.dar.takeIf { it.isNotBlank() },
@@ -721,6 +721,6 @@ class OfflineCatalogDatabase(private val context: Context) {
         private const val PREFS_NAME = "medidesk_catalog_prefs"
         private const val KEY_VERSION = "catalog_db_version"
         private const val CATALOG_VERSION = 1
-        const val OFFLINE_CATALOG_LABEL = "Offline BD DB (DGDA + MedEx)"
+        const val OFFLINE_CATALOG_LABEL = "Offline DB (DGDA + MedEx)"
     }
 }

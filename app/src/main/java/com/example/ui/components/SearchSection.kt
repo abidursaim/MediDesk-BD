@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocalPharmacy
 import androidx.compose.material.icons.rounded.Medication
 import androidx.compose.material.icons.rounded.OfflinePin
@@ -129,6 +130,7 @@ fun SearchHeaderAndResults(
     bookmarkedMedicines: List<CachedMedicineRecord>,
     settings: AppSettings,
     appUpdateInfo: AppUpdateInfo?,
+    isSyncingDb: Boolean,
     showQuickAccessStrip: Boolean,
     onSelectDashboardAction: (SearchMode) -> Unit,
     onOpenChatbot: () -> Unit,
@@ -139,6 +141,8 @@ fun SearchHeaderAndResults(
     onOpenGuidedMedicine: (AiGuidedMedicineItem) -> Unit,
     onOpenCachedRecord: (CachedMedicineRecord) -> Unit,
     onOpenSettings: () -> Unit,
+    onSyncDbNow: () -> Unit,
+    onOpenAbout: () -> Unit,
     onDownloadUpdate: (String) -> Unit,
     onDismissUpdateBanner: () -> Unit,
     modifier: Modifier = Modifier,
@@ -222,8 +226,8 @@ fun SearchHeaderAndResults(
             }
         }
 
-        // Dashboard Header & Compact Mode Switcher
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Dashboard Header & Offline DB Status + Dashboard Update Button
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -242,6 +246,15 @@ fun SearchHeaderAndResults(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 if (catalogStats.isReady) {
                     StatusPill(
                         label = if (strings.language == AppLanguage.BN) {
@@ -253,6 +266,63 @@ fun SearchHeaderAndResults(
                         contentColor = semantic.cachedText,
                         icon = Icons.Rounded.OfflinePin,
                     )
+                }
+                Surface(
+                    onClick = onSyncDbNow,
+                    enabled = !isSyncingDb,
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, semantic.cardBorder),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("dashboard_update_db_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = if (isSyncingDb) strings.actionDashboardSyncingDb else strings.actionDashboardUpdateDb,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                Surface(
+                    onClick = onOpenAbout,
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, semantic.cardBorder),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("dashboard_about_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = strings.aboutButtonLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
             }
         }
@@ -584,6 +654,60 @@ fun SearchHeaderAndResults(
                                 )
                             }
                         }
+                    } else if (searchMode == SearchMode.GENERIC) {
+                        // Generic Search: Generic Name shown LARGE, followed ONLY by the medicine list
+                        val grouped = result.variants.groupBy {
+                            it.genericName.ifBlank { result.query }
+                        }
+                        var cardCounter = 0
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            grouped.forEach { (genericTitle, items) ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surface,
+                                    shape = RoundedCornerShape(18.dp),
+                                    border = BorderStroke(1.dp, semantic.cardBorder),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                        ) {
+                                            Text(
+                                                text = genericTitle,
+                                                style = MaterialTheme.typography.headlineSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.testTag("generic_group_header"),
+                                            )
+                                            Text(
+                                                text = "${strings.genericListHeading} (${items.size})",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        HorizontalDivider(color = semantic.subtleDivider)
+                                        items.forEachIndexed { idx, variant ->
+                                            VariantRow(
+                                                variant = variant,
+                                                sortByGeneric = true,
+                                                showPrices = settings.showPrices,
+                                                onClick = { onSelectVariant(variant) },
+                                                index = cardCounter++,
+                                            )
+                                            if (idx < items.lastIndex) {
+                                                HorizontalDivider(
+                                                    color = semantic.subtleDivider,
+                                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         Surface(
                             color = MaterialTheme.colorScheme.surface,
@@ -595,7 +719,7 @@ fun SearchHeaderAndResults(
                                 result.variants.forEachIndexed { index, variant ->
                                     VariantRow(
                                         variant = variant,
-                                        sortByGeneric = searchMode == SearchMode.GENERIC,
+                                        sortByGeneric = false,
                                         showPrices = settings.showPrices,
                                         onClick = { onSelectVariant(variant) },
                                         index = index,
@@ -840,19 +964,11 @@ private fun VariantRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            val title = if (sortByGeneric) {
-                listOf(variant.genericName, variant.strength, variant.brandName)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" · ")
-            } else {
-                listOf(variant.brandName, variant.strength, localizedForm)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" ")
-            }
+            val title = listOf(variant.brandName, variant.strength, localizedForm)
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
             val subtitle = if (sortByGeneric) {
-                listOf(localizedForm, variant.manufacturer)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" · ")
+                variant.manufacturer
             } else {
                 listOf(variant.genericName, variant.manufacturer)
                     .filter { it.isNotBlank() }
@@ -860,17 +976,17 @@ private fun VariantRow(
             }
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                style = if (sortByGeneric) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (subtitle.isNotBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -880,17 +996,25 @@ private fun VariantRow(
 
         Spacer(modifier = Modifier.width(8.dp))
         if (showPrices && !localizedPrice.isNullOrBlank()) {
-            Text(
-                text = localizedPrice,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontFamily = if (strings.language == AppLanguage.EN) {
-                        JetBrainsMonoFamily
-                    } else {
-                        MaterialTheme.typography.labelMedium.fontFamily
-                    },
-                ),
-                color = MaterialTheme.colorScheme.primary,
-            )
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Text(
+                    text = localizedPrice,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = if (strings.language == AppLanguage.EN) {
+                            JetBrainsMonoFamily
+                        } else {
+                            MaterialTheme.typography.labelMedium.fontFamily
+                        },
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
         }
         Icon(
             imageVector = Icons.Rounded.ChevronRight,

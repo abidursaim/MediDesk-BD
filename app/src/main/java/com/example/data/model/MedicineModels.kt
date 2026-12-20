@@ -74,8 +74,14 @@ data class MedicineDetailPayload(
 /**
  * Structured OpenRouter response for both "Search via AI" and "AI Chatbot".
  * Enforces:
- *  - Disease query: First Medicine List (`medicines`), then Dosage (`adultDose` / `childDose`)
- *  - Brand/Generic query: First Medicine List (`medicines`), then Reasons Brief (`reasonsBrief`), then Dosage
+ *  - Disease query:
+ *      1. Normal medicine usage with common brands (`normalMedicines`)
+ *      2. Intense / strong medicines (`intenseMedicines`)
+ *      3. Brief dosage (`adultDose` / `childDose`)
+ *  - Brand/Generic query:
+ *      1. Common brands (`normalMedicines`, plus `intenseMedicines` if stronger options exist)
+ *      2. Medicine reasons brief (`reasonsBrief`)
+ *      3. Brief dosage (`adultDose` / `childDose`)
  */
 @JsonClass(generateAdapter = true)
 data class AiGuidedMedicineItem(
@@ -93,6 +99,8 @@ data class AiGuidedResponse(
     @Json(name = "queryType") val queryType: String = "disease", // "disease" | "medicine" | "general"
     @Json(name = "title") val title: String = "",
     @Json(name = "summary") val summary: String = "",
+    @Json(name = "normalMedicines") val normalMedicines: List<AiGuidedMedicineItem> = emptyList(),
+    @Json(name = "intenseMedicines") val intenseMedicines: List<AiGuidedMedicineItem> = emptyList(),
     @Json(name = "medicines") val medicines: List<AiGuidedMedicineItem> = emptyList(),
     @Json(name = "reasonsBrief") val reasonsBrief: List<String> = emptyList(),
     @Json(name = "adultDose") val adultDose: DosageSection = DosageSection(),
@@ -101,7 +109,13 @@ data class AiGuidedResponse(
         summary = "Not recommended / Consult a physician for pediatric dosing.",
     ),
     @Json(name = "cautionNote") val cautionNote: String? = null,
-)
+) {
+    val resolvedNormalMedicines: List<AiGuidedMedicineItem>
+        get() = normalMedicines.ifEmpty { medicines }
+
+    val resolvedIntenseMedicines: List<AiGuidedMedicineItem>
+        get() = intenseMedicines
+}
 
 data class AiChatMessage(
     val id: String,

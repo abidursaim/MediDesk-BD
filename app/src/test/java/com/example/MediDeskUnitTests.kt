@@ -88,16 +88,16 @@ class MediDeskUnitTests {
     }
 
     @Test
-    fun `guided AI response adapter parses disease and medicine structures`() {
+    fun `guided AI response adapter parses 3-step disease and medicine structures`() {
         val client = OpenRouterClient()
         val adapter = client.moshi.adapter(AiGuidedResponse::class.java)
 
         val diseaseJson = """
             {
               "queryType": "disease",
-              "title": "Dengue Fever Management",
-              "summary": "Symptomatic fever relief without NSAIDs.",
-              "medicines": [
+              "title": "Acute Bronchitis",
+              "summary": "Symptomatic first-line relief and escalation options.",
+              "normalMedicines": [
                 {
                   "brandName": "Napa",
                   "genericName": "Paracetamol",
@@ -105,23 +105,36 @@ class MediDeskUnitTests {
                   "dosageForm": "Tablet",
                   "company": "Beximco",
                   "approxMrpBdt": "৳1.20/pc",
-                  "roleNote": "First-line antipyretic"
+                  "roleNote": "First-line fever and ache relief"
+                }
+              ],
+              "intenseMedicines": [
+                {
+                  "brandName": "Zimax",
+                  "genericName": "Azithromycin",
+                  "strength": "500 mg",
+                  "dosageForm": "Tablet",
+                  "company": "Square",
+                  "approxMrpBdt": "৳35.00/pc",
+                  "roleNote": "Reserved for bacterial secondary infection"
                 }
               ],
               "reasonsBrief": [],
-              "adultDose": {"isAvailable": true, "summary": "500 mg every 6 hours", "timing": "After meal"},
+              "adultDose": {"isAvailable": true, "summary": "Paracetamol 500 mg every 6 hours", "timing": "After meal"},
               "childDose": {"isAvailable": true, "summary": "10-15 mg/kg/dose"},
-              "cautionNote": "Avoid NSAIDs due to bleeding risk."
+              "cautionNote": "Prescription antibiotic requires physician review."
             }
         """.trimIndent()
 
         val parsedDisease = adapter.fromJson(diseaseJson)
         assertNotNull(parsedDisease)
         assertEquals("disease", parsedDisease!!.queryType)
-        assertEquals(1, parsedDisease.medicines.size)
-        assertEquals("Napa", parsedDisease.medicines.first().brandName)
+        assertEquals(1, parsedDisease.resolvedNormalMedicines.size)
+        assertEquals("Napa", parsedDisease.resolvedNormalMedicines.first().brandName)
+        assertEquals(1, parsedDisease.resolvedIntenseMedicines.size)
+        assertEquals("Zimax", parsedDisease.resolvedIntenseMedicines.first().brandName)
         assertTrue(parsedDisease.reasonsBrief.isEmpty())
-        assertEquals("500 mg every 6 hours", parsedDisease.adultDose.summary)
+        assertEquals("Paracetamol 500 mg every 6 hours", parsedDisease.adultDose.summary)
 
         val medicineJson = """
             {
@@ -140,6 +153,8 @@ class MediDeskUnitTests {
         val parsedMed = adapter.fromJson(medicineJson)
         assertNotNull(parsedMed)
         assertEquals("medicine", parsedMed!!.queryType)
+        assertEquals("Monas", parsedMed.resolvedNormalMedicines.first().brandName)
+        assertTrue(parsedMed.resolvedIntenseMedicines.isEmpty())
         assertEquals(2, parsedMed.reasonsBrief.size)
         assertFalse(parsedMed.childDose.isAvailable)
     }

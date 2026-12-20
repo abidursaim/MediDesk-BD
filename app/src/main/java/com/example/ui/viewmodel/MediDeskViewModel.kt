@@ -65,7 +65,10 @@ sealed interface AiSearchUiState {
 sealed interface DetailUiState {
     data object None : DetailUiState
     data class Loading(val variant: VariantSuggestion) : DetailUiState
-    data class Success(val record: CachedMedicineRecord) : DetailUiState
+    data class Success(
+        val record: CachedMedicineRecord,
+        val fromGenericSearch: Boolean = false,
+    ) : DetailUiState
     data class Error(val error: LookupError, val variant: VariantSuggestion) : DetailUiState
 }
 
@@ -264,6 +267,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     private var chatJob: Job? = null
     private var lastSelectedVariant: VariantSuggestion? = null
     private var lastSelectedCacheKey: String? = null
+    private var lastOpenedFromGeneric: Boolean = false
 
     init {
         viewModelScope.launch {
@@ -395,7 +399,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             approxMrpBdt = item.approxMrpBdt,
         )
         _isChatbotOpen.value = false
-        selectVariant(variant, forceRefresh = false)
+        selectVariant(variant, forceRefresh = false, fromGeneric = false)
     }
 
     fun onSearchQueryChanged(newQuery: String) {
@@ -572,10 +576,15 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         _isSearchModeActive.value = false
     }
 
-    fun selectVariant(variant: VariantSuggestion, forceRefresh: Boolean = false) {
+    fun selectVariant(
+        variant: VariantSuggestion,
+        forceRefresh: Boolean = false,
+        fromGeneric: Boolean = (_searchMode.value == SearchMode.GENERIC),
+    ) {
         detailJob?.cancel()
         lastSelectedVariant = variant
         lastSelectedCacheKey = variant.cacheKey
+        lastOpenedFromGeneric = fromGeneric
         _alternativeFilter.value = ""
 
         if (!forceRefresh) {
@@ -589,14 +598,20 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
                 val roomRecord = repository.getLocalRecordByVariant(variant)
                 if (roomRecord != null) {
                     lastSelectedCacheKey = roomRecord.cacheKey
-                    _detailState.value = DetailUiState.Success(roomRecord.copy(loadedFromCache = true))
+                    _detailState.value = DetailUiState.Success(
+                        record = roomRecord.copy(loadedFromCache = true),
+                        fromGenericSearch = fromGeneric,
+                    )
                     return@launch
                 }
 
                 val catalogRecord = catalogDb.loadMedicineDetail(variant)
                 if (catalogRecord != null) {
                     lastSelectedCacheKey = catalogRecord.cacheKey
-                    _detailState.value = DetailUiState.Success(catalogRecord)
+                    _detailState.value = DetailUiState.Success(
+                        record = catalogRecord,
+                        fromGenericSearch = fromGeneric,
+                    )
                     if (settingsState.value.saveHistory) {
                         repository.recordCatalogVisitIfMissing(catalogRecord)
                     }
@@ -618,7 +633,10 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             _isRefreshingDetail.value = false
             when (res) {
                 is RepoResult.Success -> {
-                    _detailState.value = DetailUiState.Success(res.data)
+                    _detailState.value = DetailUiState.Success(
+                        record = res.data,
+                        fromGenericSearch = fromGeneric,
+                    )
                     if (forceRefresh) {
                         _toastEvents.tryEmit("Updated from AI and saved locally.")
                     }
@@ -645,8 +663,12 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         )
         lastSelectedVariant = variant
         lastSelectedCacheKey = record.cacheKey
+        lastOpenedFromGeneric = false
         _alternativeFilter.value = ""
-        _detailState.value = DetailUiState.Success(record.copy(loadedFromCache = true))
+        _detailState.value = DetailUiState.Success(
+            record = record.copy(loadedFromCache = true),
+            fromGenericSearch = false,
+        )
         if (settingsState.value.saveHistory) {
             viewModelScope.launch {
                 repository.touchLastAccessed(record.cacheKey)
@@ -682,7 +704,10 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             _isRefreshingDetail.value = false
             when (res) {
                 is RepoResult.Success -> {
-                    _detailState.value = DetailUiState.Success(res.data)
+                    _detailState.value = DetailUiState.Success(
+                        record = res.data,
+                        fromGenericSearch = lastOpenedFromGeneric,
+                    )
                     _toastEvents.tryEmit("Refreshed from OpenRouter AI.")
                 }
                 is RepoResult.Error -> {
@@ -709,7 +734,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             repository.setOrSaveBookmark(record, newValue)
             _detailState.update { state ->
                 if (state is DetailUiState.Success && state.record.cacheKey == record.cacheKey) {
-                    DetailUiState.Success(state.record.copy(isBookmarked = newValue))
+                    state.copy(record = state.record.copy(isBookmarked = newValue))
                 } else {
                     state
                 }
@@ -733,7 +758,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val stats = catalogDb.getStats()
             _catalogStats.value = stats
-            _toastEvents.tryEmit("Offline BD database ready: ${stats.brandCount} brands (${stats.genericCount} generics).")
+            _toastEvents.tryEmit("Offline database ready: ${stats.brandCount} brands (${stats.genericCount} generics).")
         }
     }
 
@@ -777,7 +802,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         if (manifest == null) {
             val stats = catalogDb.getStats()
             _catalogStats.value = stats
-            repository.markDbChecked("v1.1.0 (${stats.brandCount} brands)")
+            repository.markDbChecked("v${BuildConfig.VERSION_NAME} (${stats.brandCount} brands)")
             _isSyncingDb.value = false
             if (!silent) {
                 _toastEvents.tryEmit("Offline catalog is up to date (${stats.brandCount} brands verified).")

@@ -1,8 +1,19 @@
 # Changelog
 
-All notable changes to **MediDesk BD** are documented in this file.
+All notable changes to **MediDesk** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.3.0] - 2026-12-20
+
+### Changed
+- **Renamed App to `MediDesk`** (removed `"BD"` from the app launcher name, UI labels, backup export filename, and release workflow).
+- **Versioned APK Naming & Release Pipeline**: Configured Gradle `archivesName = "MediDesk"` and updated `.github/workflows/build-apk.yml` to output `MediDesk-v<version>-debug.apk` / `MediDesk-v<version>-release.apk` with `SHA256SUMS.txt` and publish versioned `v<version>` GitHub Releases.
+- **3-Step Guided AI Ordering (Search via AI & AI Chatbot)**: Updated OpenRouter prompts and result cards to strictly return **1. Normal Medicine Usage (Common Brands) -> 2. Intense Medicines -> 3. Brief Dosage** for disease and general queries.
+- **Distinct Brand vs. Generic Display**:
+  - **Brand Search**: Displays large **Brand Name** first with **Generic Name** directly beneath across search rows and detail hero headers.
+  - **Generic Search**: Displays large **Generic Name** with **only the Medicine List** cleanly grouped underneath.
+- **Dashboard Quick DB Update, About & Default Price Tags**: Added a one-tap **Update DB** pill and **About** developer dialog directly on the Dashboard header (plus an **About & Developer** section in Settings), kept `৳` price tags enabled by default with a Settings toggle, and made the footer disclaimer dismissible via a top-right close icon.
 
 ## [1.2.0] - 2026-12-19
 

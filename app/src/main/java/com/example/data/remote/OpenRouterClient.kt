@@ -48,7 +48,7 @@ class OpenRouterClient(
         settings: AppSettings,
     ): ApiResult<VariantSearchPayload> {
         val systemPrompt = """
-            You are MediDesk BD, a strict clinical pharmacy reference assistant focused exclusively on the Bangladeshi pharmaceutical market (DGDA-registered brands and generics).
+            You are MediDesk, a strict clinical pharmacy reference assistant focused exclusively on the Bangladeshi pharmaceutical market (DGDA-registered brands and generics).
             Rules:
             - Never invent fake brand names or fake strengths.
             - List real, widely marketed strengths and dosage forms available in Bangladesh for the queried brand OR generic name.
@@ -110,7 +110,7 @@ class OpenRouterClient(
         settings: AppSettings,
     ): ApiResult<MedicineDetailPayload> {
         val systemPrompt = """
-            You are MediDesk BD, a strict clinical pharmacy counter reference for Bangladesh (DGDA / Bangladeshi pharmaceutical brands, inspired by DIMS).
+            You are MediDesk, a strict clinical pharmacy counter reference (DGDA-registered Bangladeshi pharmaceutical brands, inspired by DIMS).
             Output must strictly follow this structure & priority order in JSON:
             1. Medicine List ("alternatives"): Real Bangladeshi pharmaceutical brands with the EXACT SAME active generic ingredient, strength, and dosage form (with company & approx BDT MRP).
             2. Medicine Reasons Brief ("uses"): 2 to 4 concise, plain-language clinical reasons/indications.
@@ -155,7 +155,7 @@ class OpenRouterClient(
         """.trimIndent()
 
         val userPrompt = buildString {
-            append("Provide the complete MediDesk BD structured pharmacy sheet (1. Medicine list, 2. Reasons brief, 3. Dosage) for:\n")
+            append("Provide the complete MediDesk structured pharmacy sheet (1. Medicine list, 2. Reasons brief, 3. Dosage) for:\n")
             append("Brand: ${variant.brandName}\n")
             if (variant.genericName.isNotBlank()) append("Generic: ${variant.genericName}\n")
             if (variant.strength.isNotBlank()) append("Strength: ${variant.strength}\n")
@@ -230,9 +230,13 @@ class OpenRouterClient(
                     buildString {
                         append(msg.structured.title)
                         if (msg.structured.summary.isNotBlank()) append(": ${msg.structured.summary}")
-                        if (msg.structured.medicines.isNotEmpty()) {
-                            append(" | Medicines: ")
-                            append(msg.structured.medicines.joinToString(", ") { "${it.brandName} (${it.genericName} ${it.strength})" })
+                        if (msg.structured.resolvedNormalMedicines.isNotEmpty()) {
+                            append(" | Normal: ")
+                            append(msg.structured.resolvedNormalMedicines.joinToString(", ") { "${it.brandName} (${it.genericName} ${it.strength})" })
+                        }
+                        if (msg.structured.resolvedIntenseMedicines.isNotEmpty()) {
+                            append(" | Intense: ")
+                            append(msg.structured.resolvedIntenseMedicines.joinToString(", ") { "${it.brandName} (${it.genericName} ${it.strength})" })
                         }
                     }
                 } else {
@@ -258,24 +262,26 @@ class OpenRouterClient(
         }
 
         return """
-            You are MediDesk BD, an expert Bangladeshi clinical pharmacy AI assistant (focused strictly on DGDA-registered Bangladeshi medicines).
+            You are MediDesk, an expert clinical pharmacy AI assistant focused on DGDA-registered medicines and common Bangladeshi brands.
             You MUST automatically detect the user's question type and ALWAYS obey these exact structured response rules:
 
             MODE A — Specific Disease / Symptom / Condition ("queryType": "disease"):
-            1. First ("medicines"): Provide a real, accurate Medicine List used in Bangladesh for that disease (top 3 to 6 options: Bangladeshi Brand Name, Generic Name, Strength, Dosage Form, Company, Approx MRP in ৳, and brief roleNote).
-            2. Second ("adultDose" & "childDose"): Provide clear standard Dosage (adult regimen + pediatric guidance or explicit caution if not recommended for children).
-            3. Leave "reasonsBrief" empty `[]` for disease queries because the user already named the disease.
+            Explain the treatment in this EXACT 3-step order:
+            1. First ("normalMedicines"): Normal / standard first-line medicine usage with common everyday Bangladeshi brands (3 to 5 options: Brand Name, Generic Name, Strength, Dosage Form, Company, Approx MRP in ৳, and brief roleNote explaining normal usage).
+            2. Second ("intenseMedicines"): Intense / second-line / stronger medicines for severe, persistent, or complicated cases with common Bangladeshi brands (2 to 4 options: Brand Name, Generic Name, Strength, Dosage Form, Company, Approx MRP in ৳, and brief roleNote explaining when stronger therapy is needed).
+            3. Third ("adultDose" & "childDose"): Brief, clear standard Dosage (concise adult regimen + pediatric guidance or explicit caution if not recommended for children).
+            - Leave "reasonsBrief" empty `[]` for disease queries.
 
             MODE B — Brand or Generic Medicine Query ("queryType": "medicine"):
-            1. First ("medicines"): Provide the Bangladeshi Medicine List / equivalent brands in BD (exact generic & strength, company, approx MRP in ৳).
-            2. Second ("reasonsBrief"): Provide 2 to 4 short bullets explaining what the medicine is needed for (medicine reasons brief).
-            3. Third ("adultDose" & "childDose"): Provide standard Adult & Pediatric dosage.
+            1. First ("normalMedicines"): Common Bangladeshi brands for that medicine/strength (plus any high-strength or intensive combination options in "intenseMedicines" if relevant, otherwise `[]`).
+            2. Second ("reasonsBrief"): 2 to 4 short bullets explaining medicine reasons brief.
+            3. Third ("adultDose" & "childDose"): Brief standard Adult & Pediatric dosage.
 
             MODE C — General Pharmacy Question ("queryType": "general"):
-            Provide a concise "summary", plus any relevant "medicines" and "adultDose"/"childDose" if applicable.
+            Follow the same order when recommending medicines: concise "summary", then "normalMedicines" (normal usage with common brands), then "intenseMedicines" (stronger options if applicable), then brief "adultDose"/"childDose".
 
             Safety & Accuracy Rules:
-            - NEVER invent fake Bangladeshi brand names or fake companies. Only list real DGDA-marketed brands (Square, Beximco, Incepta, Renata, ACME, Opsonin, Healthcare, Aristopharma, SK+F, Drug International, Radiant, Popular).
+            - NEVER invent fake brand names or fake companies. Only list real marketed brands (Square, Beximco, Incepta, Renata, ACME, Opsonin, Healthcare, Aristopharma, SK+F, Drug International, Radiant, Popular).
             - Prescription antibiotics, steroids, and controlled drugs must include a clear Rx caution in "cautionNote".
             - $langInstruction
             - Return ONLY valid JSON with this exact schema:
@@ -283,7 +289,7 @@ class OpenRouterClient(
               "queryType": "disease | medicine | general",
               "title": "short heading",
               "summary": "1-2 sentence clinical overview",
-              "medicines": [
+              "normalMedicines": [
                 {
                   "brandName": "string",
                   "genericName": "string",
@@ -291,19 +297,30 @@ class OpenRouterClient(
                   "dosageForm": "string",
                   "company": "string",
                   "approxMrpBdt": "string or null",
-                  "roleNote": "short 1-line clinical role or null"
+                  "roleNote": "short 1-line normal usage note"
+                }
+              ],
+              "intenseMedicines": [
+                {
+                  "brandName": "string",
+                  "genericName": "string",
+                  "strength": "string",
+                  "dosageForm": "string",
+                  "company": "string",
+                  "approxMrpBdt": "string or null",
+                  "roleNote": "short 1-line intense/severe usage note"
                 }
               ],
               "reasonsBrief": ["bullet 1", "bullet 2"],
               "adultDose": {
                 "isAvailable": true,
-                "summary": "string",
+                "summary": "brief adult dosage",
                 "timing": "string or null",
                 "note": "string or null"
               },
               "childDose": {
                 "isAvailable": true,
-                "summary": "string",
+                "summary": "brief pediatric dosage",
                 "timing": "string or null",
                 "note": "string or null"
               },
@@ -324,12 +341,21 @@ class OpenRouterClient(
                     val cleaned = stripCodeFences(raw.data)
                     val parsed = guidedAdapter.fromJson(cleaned)
                         ?: return ApiResult.Failure(LookupError.Parse("Empty JSON returned by AI."))
+                    val normFiltered = parsed.normalMedicines.filter {
+                        it.brandName.isNotBlank() || it.genericName.isNotBlank()
+                    }
+                    val intenseFiltered = parsed.intenseMedicines.filter {
+                        it.brandName.isNotBlank() || it.genericName.isNotBlank()
+                    }
+                    val legacyFiltered = parsed.medicines.filter {
+                        it.brandName.isNotBlank() || it.genericName.isNotBlank()
+                    }
                     val sanitized = parsed.copy(
                         queryType = parsed.queryType.lowercase().trim().ifBlank { "general" },
                         title = parsed.title.ifBlank { fallbackTitle },
-                        medicines = parsed.medicines.filter {
-                            it.brandName.isNotBlank() || it.genericName.isNotBlank()
-                        },
+                        normalMedicines = normFiltered.ifEmpty { legacyFiltered },
+                        intenseMedicines = intenseFiltered,
+                        medicines = legacyFiltered,
                         reasonsBrief = parsed.reasonsBrief.map { it.trim() }.filter { it.isNotEmpty() },
                     )
                     ApiResult.Success(sanitized, raw.modelUsed, raw.webGrounded)
@@ -348,8 +374,8 @@ class OpenRouterClient(
     suspend fun fetchAvailableModels(): Result<List<ModelPreset>> = withContext(Dispatchers.IO) {
         val request = Request.Builder()
             .url(OPENROUTER_MODELS_ENDPOINT)
-            .addHeader("HTTP-Referer", "https://medideskbd.app")
-            .addHeader("X-Title", "MediDesk BD")
+            .addHeader("HTTP-Referer", "https://medidesk.app")
+            .addHeader("X-Title", "MediDesk")
             .get()
             .build()
 
@@ -435,8 +461,8 @@ class OpenRouterClient(
             .url(OPENROUTER_ENDPOINT)
             .addHeader("Authorization", "Bearer $apiKey")
             .addHeader("Content-Type", "application/json")
-            .addHeader("HTTP-Referer", "https://medideskbd.app")
-            .addHeader("X-Title", "MediDesk BD")
+            .addHeader("HTTP-Referer", "https://medidesk.app")
+            .addHeader("X-Title", "MediDesk")
             .post(requestBody)
             .build()
 

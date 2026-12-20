@@ -6,8 +6,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -49,8 +51,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -62,6 +67,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.CachedMedicineRecord
 import com.example.data.model.ThemeMode
+import com.example.ui.components.AboutDeveloperDialog
 import com.example.ui.components.AiChatbotScreen
 import com.example.ui.components.DisclaimerFooter
 import com.example.ui.components.MediDeskTopBar
@@ -103,6 +109,8 @@ fun MediDeskApp(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    var aboutDialogVisible by remember { mutableStateOf(false) }
+    var showDisclaimerFooter by rememberSaveable { mutableStateOf(true) }
 
     LaunchedEffect(viewModel) {
         viewModel.toastEvents.collect { msg ->
@@ -202,7 +210,14 @@ fun MediDeskApp(
                     )
                 },
                 bottomBar = {
-                    DisclaimerFooter()
+                    AnimatedVisibility(
+                        visible = showDisclaimerFooter,
+                        exit = fadeOut() + shrinkVertically(),
+                    ) {
+                        DisclaimerFooter(
+                            onDismiss = { showDisclaimerFooter = false },
+                        )
+                    }
                 },
             ) { innerPadding ->
                 BoxWithConstraints(
@@ -317,6 +332,7 @@ fun MediDeskApp(
                                                 bookmarkedMedicines = uiState.bookmarkedMedicines,
                                                 settings = uiState.settings,
                                                 appUpdateInfo = uiState.appUpdateInfo,
+                                                isSyncingDb = uiState.isSyncingDb,
                                                 showQuickAccessStrip = !isWideScreen,
                                                 onSelectDashboardAction = { viewModel.selectDashboardAction(it) },
                                                 onOpenChatbot = { viewModel.openChatbot() },
@@ -327,6 +343,8 @@ fun MediDeskApp(
                                                 onOpenGuidedMedicine = { viewModel.openGuidedMedicineDetail(it) },
                                                 onOpenCachedRecord = { viewModel.openCachedRecord(it) },
                                                 onOpenSettings = { viewModel.openSettings() },
+                                                onSyncDbNow = { viewModel.syncDatabaseNow() },
+                                                onOpenAbout = { aboutDialogVisible = true },
                                                 onDownloadUpdate = { url ->
                                                     runCatching {
                                                         context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
@@ -363,13 +381,21 @@ fun MediDeskApp(
                     onUpdateAiNow = { viewModel.updateAiModelsNow() },
                     onExportJson = {
                         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                        exportLauncher.launch("medidesk_bd_backup_$stamp.json")
+                        exportLauncher.launch("medidesk_backup_$stamp.json")
                     },
                     onImportJson = {
                         importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                     },
                     onVerifyOfflineDb = { viewModel.verifyOfflineDatabase() },
                     onClearCache = { viewModel.clearAllCache() },
+                )
+            }
+
+            if (aboutDialogVisible) {
+                AboutDeveloperDialog(
+                    githubRepo = uiState.settings.githubRepo,
+                    brandCount = uiState.catalogStats.brandCount,
+                    onDismiss = { aboutDialogVisible = false },
                 )
             }
         }

@@ -113,6 +113,7 @@ fun MedicineDetailView(
 
         is DetailUiState.Success -> {
             val record = detailState.record
+            val isGenericOnlyMode = detailState.fromGenericSearch
             val detail = record.detail
             val semantic = LocalMediDeskColors.current
             val isOfflineCatalog = record.sourceModel == OfflineCatalogDatabase.OFFLINE_CATALOG_LABEL
@@ -170,13 +171,6 @@ fun MedicineDetailView(
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier.weight(1f),
                             ) {
-                                if (detail.searchedBrand.isNotBlank()) {
-                                    StatusPill(
-                                        label = "${strings.brandPillPrefix}${detail.searchedBrand}",
-                                        containerColor = Color.White.copy(alpha = 0.16f),
-                                        contentColor = Color.White,
-                                    )
-                                }
                                 StatusPill(
                                     label = when {
                                         isOfflineCatalog -> strings.badgeOfflineIndex
@@ -191,7 +185,7 @@ fun MedicineDetailView(
                                         else -> Icons.Rounded.AutoAwesome
                                     },
                                 )
-                                if (!detail.dar.isNullOrBlank()) {
+                                if (!detail.dar.isNullOrBlank() && !isGenericOnlyMode) {
                                     StatusPill(
                                         label = "DAR ${detail.dar}",
                                         containerColor = Color.White.copy(alpha = 0.14f),
@@ -251,27 +245,67 @@ fun MedicineDetailView(
                             }
                         }
 
-                        val heroHeading = buildString {
-                            append(detail.genericName.ifBlank { detail.searchedBrand })
-                            if (detail.strength.isNotBlank()) {
-                                append(" — ")
-                                append(detail.strength)
+                        if (isGenericOnlyMode) {
+                            val genericHeroHeading = buildString {
+                                append(detail.genericName.ifBlank { detail.searchedBrand })
+                                if (detail.strength.isNotBlank()) {
+                                    append(" — ")
+                                    append(detail.strength)
+                                }
+                            }
+                            Text(
+                                text = genericHeroHeading,
+                                style = MaterialTheme.typography.displaySmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.testTag("detail_hero_generic_heading"),
+                            )
+                            val subLine = listOf(localizedForm, localizedClass)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" · ")
+                            if (subLine.isNotBlank()) {
+                                Text(
+                                    text = subLine,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White.copy(alpha = 0.88f),
+                                )
+                            }
+                        } else {
+                            // Brand Search: Brand Name shown LARGE FIRST, then Generic Name directly underneath
+                            val brandHeroHeading = buildString {
+                                append(detail.searchedBrand.ifBlank { detail.genericName })
+                                if (detail.strength.isNotBlank()) {
+                                    append(" — ")
+                                    append(detail.strength)
+                                }
+                            }
+                            Text(
+                                text = brandHeroHeading,
+                                style = MaterialTheme.typography.displaySmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.testTag("detail_hero_brand_heading"),
+                            )
+                            if (detail.genericName.isNotBlank()) {
+                                Text(
+                                    text = "${strings.genericLabelPrefix}${detail.genericName}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White.copy(alpha = 0.96f),
+                                    modifier = Modifier.testTag("detail_hero_generic_sub"),
+                                )
+                            }
+                            val subLine = listOf(localizedForm, localizedClass)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" · ")
+                            if (subLine.isNotBlank()) {
+                                Text(
+                                    text = subLine,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White.copy(alpha = 0.84f),
+                                )
                             }
                         }
-                        Text(
-                            text = heroHeading,
-                            style = MaterialTheme.typography.displaySmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                        )
-
-                        Text(
-                            text = listOf(localizedForm, localizedClass)
-                                .filter { it.isNotBlank() }
-                                .joinToString(" · "),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.88f),
-                        )
                     }
                 }
 
@@ -408,7 +442,8 @@ fun MedicineDetailView(
                     }
                 }
 
-                // 3. What It Is Needed For (Short Brief)
+                // 3. What It Is Needed For + Dosage + Safety Notes (shown for Brand Search; omitted in Generic-only list mode)
+                if (!isGenericOnlyMode) {
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     shape = RoundedCornerShape(18.dp),
@@ -546,6 +581,7 @@ fun MedicineDetailView(
                             }
                         }
                     }
+                }
                 }
 
                 if (record.sourceModel.isNotBlank()) {

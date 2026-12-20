@@ -9,7 +9,7 @@ labels: bug
 A clear description of what went wrong.
 
 ## Steps to Reproduce
-1. Open MediDesk BD
+1. Open MediDesk
 2. Search or tap '...'
 3. Observe error
 
