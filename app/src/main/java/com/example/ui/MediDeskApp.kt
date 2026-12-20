@@ -1,7 +1,7 @@
 package com.example.ui
 
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -329,7 +329,7 @@ fun MediDeskApp(
                                                 onOpenSettings = { viewModel.openSettings() },
                                                 onDownloadUpdate = { url ->
                                                     runCatching {
-                                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                                        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
                                                     }.onFailure {
                                                         viewModel.notifyMessage("Unable to open download link.")
                                                     }

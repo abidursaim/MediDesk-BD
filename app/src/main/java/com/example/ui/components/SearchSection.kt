@@ -741,12 +741,12 @@ private fun BigDashboardButton(
 ) {
     val semantic = LocalMediDeskColors.current
     Surface(
+        onClick = onClick,
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(20.dp),
         border = BorderStroke(1.dp, semantic.cardBorder),
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
             .testTag(testTag),
     ) {
         Column(

@@ -597,6 +597,9 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
                 if (catalogRecord != null) {
                     lastSelectedCacheKey = catalogRecord.cacheKey
                     _detailState.value = DetailUiState.Success(catalogRecord)
+                    if (settingsState.value.saveHistory) {
+                        repository.recordCatalogVisitIfMissing(catalogRecord)
+                    }
                     return@launch
                 }
             }

@@ -2,6 +2,7 @@ package com.example.data.local
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import androidx.core.content.edit
 import com.example.data.model.AlternativeBrand
 import com.example.data.model.CachedMedicineRecord
 import com.example.data.model.DosageSection
@@ -75,7 +76,7 @@ class OfflineCatalogDatabase(private val context: Context) {
             }
 
             if (opened != null) {
-                prefs.edit().putInt(KEY_VERSION, CATALOG_VERSION).apply()
+                prefs.edit { putInt(KEY_VERSION, CATALOG_VERSION) }
                 database = opened
             }
             opened

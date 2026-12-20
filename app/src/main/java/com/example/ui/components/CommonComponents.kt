@@ -208,8 +208,8 @@ fun StatusPill(
     label: String,
     containerColor: Color,
     contentColor: Color,
-    icon: ImageVector? = null,
     modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
 ) {
     Surface(
         color = containerColor,
@@ -245,8 +245,8 @@ fun StatusPill(
 fun ErrorBanner(
     error: LookupError,
     onOpenSettings: () -> Unit,
-    onRetry: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onRetry: (() -> Unit)? = null,
 ) {
     val semantic = LocalMediDeskColors.current
     val strings = LocalStrings.current

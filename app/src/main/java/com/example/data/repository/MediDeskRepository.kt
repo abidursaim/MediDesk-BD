@@ -324,6 +324,32 @@ class MediDeskRepository(
             }
         }
 
+    suspend fun recordCatalogVisitIfMissing(record: CachedMedicineRecord) =
+        withContext(Dispatchers.IO) {
+            val existing = dao.getMedicineByKey(record.cacheKey)
+            val now = System.currentTimeMillis()
+            if (existing != null) {
+                dao.touchLastAccessed(record.cacheKey, now)
+            } else {
+                dao.upsertMedicine(
+                    CachedMedicineEntity(
+                        cacheKey = record.cacheKey,
+                        brandName = record.detail.searchedBrand,
+                        genericName = record.detail.genericName,
+                        strength = record.detail.strength,
+                        dosageForm = record.detail.dosageForm,
+                        therapeuticClass = record.detail.therapeuticClass,
+                        detailJson = detailAdapter.toJson(record.detail),
+                        isBookmarked = false,
+                        lastAccessedAt = now,
+                        updatedAt = record.updatedAt,
+                        sourceModel = record.sourceModel,
+                        webGrounded = record.webGrounded,
+                    ),
+                )
+            }
+        }
+
     suspend fun touchLastAccessed(cacheKey: String) = withContext(Dispatchers.IO) {
         dao.touchLastAccessed(cacheKey, System.currentTimeMillis())
     }
