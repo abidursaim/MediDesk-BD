@@ -35,6 +35,8 @@ jobs:
   build-apk:
     name: Build APK & Release to GitHub
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Check out repository
@@ -48,19 +50,15 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: cmdline-tools;latest platform-tools
 
-      - name: Install Android SDK Platform & Build Tools
+      - name: Accept Android SDK Licenses
         shell: bash
         run: |
           set +o pipefail
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
           yes | sdkmanager --channel=3 --licenses > /dev/null 2>&1 || true
-          (yes | sdkmanager "platform-tools" "build-tools;36.0.0" "platforms;android-36") || true
-          (yes | sdkmanager "platforms;android-37.0" "build-tools;37.0.0") \
-            || (yes | sdkmanager "platforms;android-37" "build-tools;37.0.0") \
-            || (yes | sdkmanager --channel=3 "platforms;android-37.0" "build-tools;37.0.0") \
-            || (yes | sdkmanager --channel=3 "platforms;android-37") \
-            || echo "::warning::Android SDK Platform 37 not yet listed in sdkmanager; Gradle will resolve SDK dependencies automatically if available."
 
       - name: Set up Gradle (with wrapper)
         if: hashFiles('gradle/wrapper/gradle-wrapper.jar') != ''
@@ -96,26 +94,21 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Ensure gradlew is executable
-        run: |
-          if [ -f "./gradlew" ]; then
-            chmod +x ./gradlew
-          fi
-
-      - name: Build Debug APK
+      - name: Grant gradlew permissions & build Debug APK
         run: |
           if [ -f "./gradlew" ] && [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
-            ./gradlew :app:assembleDebug --stacktrace
+            chmod +x ./gradlew
+            ./gradlew assembleDebug --stacktrace
           else
-            gradle :app:assembleDebug --stacktrace
+            gradle assembleDebug --stacktrace
           fi
 
       - name: Run Unit Tests
         run: |
           if [ -f "./gradlew" ] && [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
-            ./gradlew :app:testDebugUnitTest --stacktrace
+            ./gradlew testDebugUnitTest --stacktrace
           else
-            gradle :app:testDebugUnitTest --stacktrace
+            gradle testDebugUnitTest --stacktrace
           fi
 
       - name: Check release signing secrets
@@ -145,46 +138,20 @@ jobs:
         run: |
           printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > my-upload-key.jks
           if [ -f "./gradlew" ] && [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
-            ./gradlew :app:assembleRelease --stacktrace
+            ./gradlew assembleRelease --stacktrace
           else
-            gradle :app:assembleRelease --stacktrace
+            gradle assembleRelease --stacktrace
           fi
 
-      - name: Stage APK files & checksums for release
-        id: stage_apks
-        shell: bash
-        env:
-          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
-          REF_NAME: ${{ github.ref_name }}
+      - name: Verify generated APKs
         run: |
-          mkdir -p release-apks
-          DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)
-          if [ -z "$DEBUG_APK" ]; then
-            echo "::error::No debug APK found in app/build/outputs/apk/debug"
-            exit 1
-          fi
-          if [ "$IS_TAG" = "true" ]; then
-            VER="${REF_NAME//\//-}"
-          else
-            VER="latest"
-          fi
-          cp "$DEBUG_APK" "release-apks/MediDesk-BD-${VER}-debug.apk"
-          echo "tag_name=${VER}" >> "$GITHUB_OUTPUT"
-
-          RELEASE_APK=$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' 2>/dev/null | head -n 1 || true)
-          if [ -n "$RELEASE_APK" ]; then
-            cp "$RELEASE_APK" "release-apks/MediDesk-BD-${VER}-release.apk"
-          fi
-
-          (cd release-apks && sha256sum *.apk > SHA256SUMS.txt)
-          ls -lh release-apks/
-          cat release-apks/SHA256SUMS.txt
+          ls -lh app/build/outputs/apk/*/*.apk
 
       - name: Upload APK Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: MediDesk-BD-APKs
-          path: release-apks/*
+          path: app/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 90
 
@@ -199,7 +166,7 @@ jobs:
           generate_release_notes: true
           make_latest: "true"
           overwrite_files: true
-          files: release-apks/*
+          files: app/build/outputs/apk/**/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -220,6 +187,6 @@ jobs:
           make_latest: "true"
           prerelease: false
           overwrite_files: true
-          files: release-apks/*
+          files: app/build/outputs/apk/**/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
