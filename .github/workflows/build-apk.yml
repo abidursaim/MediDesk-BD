@@ -1,4 +1,4 @@
-name: Build MediDesk BD APK
+name: Build & Release MediDesk BD APK
 
 on:
   push:
@@ -33,7 +33,7 @@ permissions:
 
 jobs:
   build-apk:
-    name: Build APK & Publish Release
+    name: Build APK & Release to GitHub
     runs-on: ubuntu-latest
 
     steps:
@@ -56,12 +56,12 @@ jobs:
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
           set -o pipefail
           sdkmanager "platform-tools" "build-tools;36.0.0" "platforms;android-36"
-          sdkmanager "platforms;android-37" || echo "::warning::Android SDK Platform 37 not yet available in sdkmanager; continuing with installed SDKs."
+          sdkmanager "platforms;android-37" "build-tools;37.0.0" \
+            || sdkmanager --channel=3 "platforms;android-37" \
+            || echo "::warning::Android SDK Platform 37 not yet listed in sdkmanager; Gradle will resolve SDK dependencies automatically if available."
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "9.3.1"
 
       - name: Prepare .env file
         run: |
@@ -69,9 +69,13 @@ jobs:
             cp .env.example .env
           fi
 
-      - name: Generate CI debug.keystore if absent
+      - name: Restore or generate debug.keystore
+        shell: bash
         run: |
-          if [ ! -f "debug.keystore" ]; then
+          if [ ! -f "debug.keystore" ] && [ -s "debug.keystore.base64" ]; then
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore || rm -f debug.keystore
+          fi
+          if [ ! -s "debug.keystore" ]; then
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -137,7 +141,7 @@ jobs:
             gradle :app:assembleRelease --stacktrace
           fi
 
-      - name: Stage APK files for artifacts & release
+      - name: Stage APK files & checksums for release
         id: stage_apks
         shell: bash
         env:
@@ -162,13 +166,16 @@ jobs:
           if [ -n "$RELEASE_APK" ]; then
             cp "$RELEASE_APK" "release-apks/MediDesk-BD-${VER}-release.apk"
           fi
+
+          (cd release-apks && sha256sum *.apk > SHA256SUMS.txt)
           ls -lh release-apks/
+          cat release-apks/SHA256SUMS.txt
 
       - name: Upload APK Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: MediDesk-BD-APKs
-          path: release-apks/*.apk
+          path: release-apks/*
           if-no-files-found: error
           retention-days: 90
 
@@ -182,7 +189,8 @@ jobs:
         with:
           generate_release_notes: true
           make_latest: "true"
-          files: release-apks/*.apk
+          overwrite_files: true
+          files: release-apks/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -194,13 +202,15 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
+          target_commitish: ${{ github.sha }}
           name: MediDesk BD (Latest Build)
           body: |
             Automated APK build from `${{ github.sha }}` on `${{ github.ref_name }}`.
 
-            Includes the bundled offline Bangladeshi medicine database (51,145+ brands, 2,688 generics, 526 companies) with English & Bengali (`বাংলা`) support.
+            Includes the bundled offline Bangladeshi medicine database (51,145+ brands, 2,688 generics, 526 companies), English & Bengali (`বাংলা`) UI, gated OpenRouter AI Search & Chatbot, and automatic update checks.
           make_latest: "true"
           prerelease: false
-          files: release-apks/*.apk
+          overwrite_files: true
+          files: release-apks/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
