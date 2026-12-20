@@ -1,0 +1,53 @@
+# Changelog
+
+All notable changes to **MediDesk BD** are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.1.0] - 2026-12-19
+
+### Added
+- **Vast Offline Bangladeshi Medicine Database (`assets/medidesk_catalog.db`)**:
+  - Merged and deduplicated 3 public datasets into an indexed read-only SQLite database (~12.4 MB uncompressed, ~3.5 MB compressed in APK): **51,145 human allopathic brands**, **2,688 generic groups**, and **526 manufacturers**.
+  - **38,800 brands** linked with clinical indications, adult/pediatric dosing, pregnancy category, side effects, and contraindications.
+  - **40,689 brands** with retail unit prices (`৳`) and **31,512 brands** with official **DGDA DAR** registration numbers.
+  - Live database stats bar and paginated directory browsing (`Load more medicines`).
+  - Added **DGDA DAR** pill in the detail hero header and a **Safety Notes** card (pregnancy category, contraindications, side effects).
+- **Full Bilingual Support (English & Bengali / `বাংলা`)**:
+  - One-tap language toggle in the top bar and Settings selector.
+  - Bundled `Noto Sans Bengali` font locally and added Bengali string localization for UI labels, dosage forms, therapeutic classes, prices, and OpenRouter AI prompt responses.
+
+### Changed
+- **UI & Palette Redesign**: Switched to a calmer **Warm Porcelain & Deep Forest Emerald** light palette and soft charcoal dark mode with simplified card spacing and hierarchy.
+- Replaced the initial 31-entry `dims_bd_seed.json` seed with `OfflineCatalogDatabase.kt` reading `medidesk_catalog.db` directly.
+
+## [1.0.0] - 2026-12-19
+
+### Added
+- **Initial Android Application (`MediDesk BD`)** built with Kotlin, Jetpack Compose, and Material Design 3.
+- **Built-in Offline BD Medicine Index (`assets/dims_bd_seed.json`)**:
+  - 31 pre-bundled Bangladeshi medicine variants across 20+ essential generics (PPI, Fever & Pain, Allergy, Antibiotics, Asthma, Heart & BP, Diabetes, ORS/GI).
+  - Auto-seeded into Room on first launch with **no API key or internet required**.
+  - Deep offline search covering primary brand names, generic names, therapeutic classes, alternative BD brand names, and manufacturers.
+  - DIMS-style offline index directory with **Therapeutic Class filter chips** and **By Brand / By Generic** sort toggle.
+  - **Restore Offline Index** action inside Settings.
+- **Two-Step Counter Lookup Workflow**:
+  - Step 1: Prominent debounced search bar returning available strengths and dosage forms with quick example chips.
+  - Step 2: Fixed-order clinical dashboard (Generic Hero Header, Equivalent Alternative Brands in Bangladesh with Approx. MRP in ৳ and inline filter, Short Uses Brief, Adult & Child/Pediatric Dosage cards with caution states).
+- **Client-Side BYOK OpenRouter Integration**:
+  - User-supplied API key stored locally via Android DataStore (no hardcoded keys).
+  - Quick model presets (`openrouter/auto`, `google/gemini-2.5-flash`, `deepseek/deepseek-chat`) plus custom model ID input.
+  - Optional **Web Search Grounding** toggle (`plugins: [{ id: "web" }]`).
+  - Strict DGDA Bangladesh JSON prompt with defensive code-fence stripping and typed error banners (`401/403`, `402`, `429`, network, parse errors).
+- **Local Cache, History & Backup**:
+  - Room database caching for both variant queries and full medicine records.
+  - Pinned **Bookmarks** and **Recent Lookups** (quick-access strip on phones, persistent sidebar on tablets).
+  - Zero-permission `.json` **Export / Import Backup** via Android Storage Access Framework.
+- **UI & Polish**:
+  - Custom adaptive pill-shield launcher icon.
+  - Bundled local Google Fonts (`Plus Jakarta Sans`, `Inter`, `JetBrains Mono`).
+  - Light, Dark, and System theme modes with quick top-bar toggle.
+  - Persistent pharmacy reference disclaimer footer.
+- **GitHub CI/CD & Documentation**:
+  - Added `.github/workflows/build-apk.yml` to build Debug APKs automatically, run unit tests, support optional signed Release APKs via repository secrets, and publish GitHub Releases on `v*` tags.
+  - Added `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `LICENSE`, and GitHub issue templates.

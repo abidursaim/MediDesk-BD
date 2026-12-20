@@ -1,0 +1,350 @@
+package com.example.data.repository
+
+import com.example.data.local.CachedMedicineEntity
+import com.example.data.local.CachedVariantQueryEntity
+import com.example.data.local.MedicineDao
+import com.example.data.local.SettingsStore
+import com.example.data.model.AppLanguage
+import com.example.data.model.AppSettings
+import com.example.data.model.BackupMedicineEntry
+import com.example.data.model.BackupVariantEntry
+import com.example.data.model.CachedMedicineRecord
+import com.example.data.model.CachedVariantQueryResult
+import com.example.data.model.LookupError
+import com.example.data.model.MediDeskBackup
+import com.example.data.model.MedicineDetailPayload
+import com.example.data.model.ThemeMode
+import com.example.data.model.VariantSearchPayload
+import com.example.data.model.VariantSuggestion
+import com.example.data.remote.ApiResult
+import com.example.data.remote.OpenRouterClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+
+sealed class RepoResult<out T> {
+    data class Success<T>(val data: T) : RepoResult<T>()
+    data class Error(val error: LookupError) : RepoResult<Nothing>()
+}
+
+class MediDeskRepository(
+    private val dao: MedicineDao,
+    private val settingsStore: SettingsStore,
+    private val openRouterClient: OpenRouterClient = OpenRouterClient(),
+) {
+    private val moshi = openRouterClient.moshi
+    private val variantAdapter = moshi.adapter(VariantSearchPayload::class.java)
+    private val detailAdapter = moshi.adapter(MedicineDetailPayload::class.java)
+    private val backupAdapter = moshi.adapter(MediDeskBackup::class.java)
+
+    val settingsFlow: Flow<AppSettings> = settingsStore.settingsFlow
+
+    val recentMedicinesFlow: Flow<List<CachedMedicineRecord>> =
+        dao.observeRecentMedicines().map { list -> list.mapNotNull { it.toRecord() } }
+
+    val allMedicinesFlow: Flow<List<CachedMedicineRecord>> =
+        dao.observeAllMedicines().map { list -> list.mapNotNull { it.toRecord() } }
+
+    val bookmarkedMedicinesFlow: Flow<List<CachedMedicineRecord>> =
+        dao.observeBookmarkedMedicines().map { list -> list.mapNotNull { it.toRecord() } }
+
+    val cachedCountFlow: Flow<Int> = dao.observeCachedMedicineCount()
+
+    suspend fun saveSettings(settings: AppSettings) = settingsStore.updateSettings(settings)
+
+    suspend fun updateThemeMode(mode: ThemeMode) = settingsStore.updateThemeMode(mode)
+
+    suspend fun updateLanguage(language: AppLanguage) = settingsStore.updateLanguage(language)
+
+    suspend fun clearApiKey() = settingsStore.clearApiKey()
+
+    suspend fun searchVariants(
+        rawQuery: String,
+        settings: AppSettings,
+        forceRefresh: Boolean = false,
+    ): RepoResult<CachedVariantQueryResult> = withContext(Dispatchers.IO) {
+        val displayQuery = rawQuery.trim()
+        val normalized = normalizeKey(displayQuery)
+        if (normalized.isEmpty()) {
+            return@withContext RepoResult.Success(
+                CachedVariantQueryResult(
+                    query = "",
+                    variants = emptyList(),
+                    note = null,
+                    updatedAt = 0L,
+                    sourceModel = "",
+                    webGrounded = false,
+                    loadedFromCache = true,
+                ),
+            )
+        }
+
+        if (!forceRefresh) {
+            val cached = dao.getVariantQuery(normalized)
+            if (cached != null) {
+                val payload = runCatching { variantAdapter.fromJson(cached.payloadJson) }.getOrNull()
+                if (payload != null) {
+                    return@withContext RepoResult.Success(
+                        CachedVariantQueryResult(
+                            query = cached.displayQuery,
+                            variants = payload.variants,
+                            note = payload.note,
+                            updatedAt = cached.updatedAt,
+                            sourceModel = cached.sourceModel,
+                            webGrounded = cached.webGrounded,
+                            loadedFromCache = true,
+                        ),
+                    )
+                }
+            }
+        }
+
+        when (val api = openRouterClient.findVariants(displayQuery, settings)) {
+            is ApiResult.Failure -> RepoResult.Error(api.error)
+            is ApiResult.Success -> {
+                val now = System.currentTimeMillis()
+                val entity = CachedVariantQueryEntity(
+                    normalizedQuery = normalized,
+                    displayQuery = displayQuery,
+                    payloadJson = variantAdapter.toJson(api.data),
+                    updatedAt = now,
+                    sourceModel = api.modelUsed,
+                    webGrounded = api.webGrounded,
+                )
+                dao.upsertVariantQuery(entity)
+                RepoResult.Success(
+                    CachedVariantQueryResult(
+                        query = displayQuery,
+                        variants = api.data.variants,
+                        note = api.data.note,
+                        updatedAt = now,
+                        sourceModel = api.modelUsed,
+                        webGrounded = api.webGrounded,
+                        loadedFromCache = false,
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun getLocalMatchingVariants(rawQuery: String): List<VariantSuggestion> =
+        withContext(Dispatchers.IO) {
+            val normalized = normalizeKey(rawQuery)
+            if (normalized.length < 2) return@withContext emptyList()
+            val all = dao.getAllMedicines()
+            all.mapNotNull { entity ->
+                val detail = runCatching { detailAdapter.fromJson(entity.detailJson) }.getOrNull()
+                    ?: return@mapNotNull null
+                val primaryMatch =
+                    entity.brandName.lowercase().contains(normalized) ||
+                        entity.genericName.lowercase().contains(normalized) ||
+                        entity.therapeuticClass.lowercase().contains(normalized)
+                val altMatch = detail.alternatives.firstOrNull {
+                    it.brandName.lowercase().contains(normalized) ||
+                        it.company.lowercase().contains(normalized)
+                }
+                if (!primaryMatch && altMatch == null) return@mapNotNull null
+
+                val matchedBrand = if (
+                    altMatch != null &&
+                    !entity.brandName.lowercase().contains(normalized) &&
+                    altMatch.brandName.lowercase().contains(normalized)
+                ) {
+                    altMatch
+                } else {
+                    detail.alternatives.firstOrNull {
+                        it.brandName.equals(entity.brandName, ignoreCase = true)
+                    } ?: detail.alternatives.firstOrNull()
+                }
+
+                VariantSuggestion(
+                    brandName = entity.brandName,
+                    genericName = entity.genericName,
+                    strength = entity.strength,
+                    dosageForm = entity.dosageForm,
+                    manufacturer = matchedBrand?.company.orEmpty(),
+                    approxMrpBdt = matchedBrand?.approxMrpBdt,
+                )
+            }
+        }
+
+    suspend fun getLocalRecordByVariant(variant: VariantSuggestion): CachedMedicineRecord? =
+        withContext(Dispatchers.IO) {
+            val exact = dao.getMedicineByKey(variant.cacheKey)
+            if (exact != null) return@withContext exact.toRecord()
+            // Also check normalized generic + strength + dosageForm match
+            val all = dao.getAllMedicines()
+            all.firstOrNull {
+                it.brandName.equals(variant.brandName, ignoreCase = true) &&
+                    it.strength.equals(variant.strength, ignoreCase = true) &&
+                    it.dosageForm.equals(variant.dosageForm, ignoreCase = true)
+            }?.toRecord()
+        }
+
+    suspend fun loadMedicineDetail(
+        variant: VariantSuggestion,
+        settings: AppSettings,
+        forceRefresh: Boolean = false,
+        explicitCacheKey: String? = null,
+    ): RepoResult<CachedMedicineRecord> = withContext(Dispatchers.IO) {
+        val key = explicitCacheKey ?: variant.cacheKey
+        val existing = dao.getMedicineByKey(key)
+
+        if (!forceRefresh && existing != null) {
+            val detail = runCatching { detailAdapter.fromJson(existing.detailJson) }.getOrNull()
+            if (detail != null) {
+                val now = System.currentTimeMillis()
+                dao.touchLastAccessed(key, now)
+                return@withContext RepoResult.Success(
+                    CachedMedicineRecord(
+                        cacheKey = existing.cacheKey,
+                        detail = detail,
+                        isBookmarked = existing.isBookmarked,
+                        lastAccessedAt = now,
+                        updatedAt = existing.updatedAt,
+                        sourceModel = existing.sourceModel,
+                        webGrounded = existing.webGrounded,
+                        loadedFromCache = true,
+                    ),
+                )
+            }
+        }
+
+        when (val api = openRouterClient.getMedicineDetail(variant, settings)) {
+            is ApiResult.Failure -> RepoResult.Error(api.error)
+            is ApiResult.Success -> {
+                val now = System.currentTimeMillis()
+                val preservedBookmark = existing?.isBookmarked ?: false
+                val entity = CachedMedicineEntity(
+                    cacheKey = key,
+                    brandName = api.data.searchedBrand.ifBlank { variant.brandName },
+                    genericName = api.data.genericName.ifBlank { variant.genericName },
+                    strength = api.data.strength.ifBlank { variant.strength },
+                    dosageForm = api.data.dosageForm.ifBlank { variant.dosageForm },
+                    therapeuticClass = api.data.therapeuticClass,
+                    detailJson = detailAdapter.toJson(api.data),
+                    isBookmarked = preservedBookmark,
+                    lastAccessedAt = now,
+                    updatedAt = now,
+                    sourceModel = api.modelUsed,
+                    webGrounded = api.webGrounded,
+                )
+                dao.upsertMedicine(entity)
+                RepoResult.Success(
+                    CachedMedicineRecord(
+                        cacheKey = key,
+                        detail = api.data,
+                        isBookmarked = preservedBookmark,
+                        lastAccessedAt = now,
+                        updatedAt = now,
+                        sourceModel = api.modelUsed,
+                        webGrounded = api.webGrounded,
+                        loadedFromCache = false,
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun toggleBookmark(cacheKey: String, newValue: Boolean) = withContext(Dispatchers.IO) {
+        dao.setBookmark(cacheKey, newValue)
+    }
+
+    suspend fun deleteCachedMedicine(cacheKey: String) = withContext(Dispatchers.IO) {
+        dao.deleteMedicine(cacheKey)
+    }
+
+    suspend fun clearAllCache() = withContext(Dispatchers.IO) {
+        dao.clearAllMedicines()
+        dao.clearAllVariantQueries()
+    }
+
+    suspend fun exportBackupJson(): String = withContext(Dispatchers.IO) {
+        val medicines = dao.getAllMedicines().mapNotNull { entity ->
+            val detail = runCatching { detailAdapter.fromJson(entity.detailJson) }.getOrNull()
+                ?: return@mapNotNull null
+            BackupMedicineEntry(
+                cacheKey = entity.cacheKey,
+                detail = detail,
+                isBookmarked = entity.isBookmarked,
+                lastAccessedAt = entity.lastAccessedAt,
+                updatedAt = entity.updatedAt,
+                sourceModel = entity.sourceModel,
+                webGrounded = entity.webGrounded,
+            )
+        }
+        val queries = dao.getAllVariantQueries().mapNotNull { entity ->
+            val payload = runCatching { variantAdapter.fromJson(entity.payloadJson) }.getOrNull()
+                ?: return@mapNotNull null
+            BackupVariantEntry(
+                normalizedQuery = entity.normalizedQuery,
+                displayQuery = entity.displayQuery,
+                payload = payload,
+                updatedAt = entity.updatedAt,
+                sourceModel = entity.sourceModel,
+                webGrounded = entity.webGrounded,
+            )
+        }
+        val backup = MediDeskBackup(
+            schemaVersion = 1,
+            exportedAt = System.currentTimeMillis(),
+            medicines = medicines,
+            variantQueries = queries,
+        )
+        backupAdapter.indent("  ").toJson(backup)
+    }
+
+    suspend fun importBackupJson(json: String): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val backup = backupAdapter.fromJson(json)
+                ?: throw IllegalArgumentException("File does not contain valid MediDesk BD backup data.")
+            val medicineEntities = backup.medicines.map { entry ->
+                CachedMedicineEntity(
+                    cacheKey = entry.cacheKey,
+                    brandName = entry.detail.searchedBrand,
+                    genericName = entry.detail.genericName,
+                    strength = entry.detail.strength,
+                    dosageForm = entry.detail.dosageForm,
+                    therapeuticClass = entry.detail.therapeuticClass,
+                    detailJson = detailAdapter.toJson(entry.detail),
+                    isBookmarked = entry.isBookmarked,
+                    lastAccessedAt = entry.lastAccessedAt,
+                    updatedAt = entry.updatedAt,
+                    sourceModel = entry.sourceModel,
+                    webGrounded = entry.webGrounded,
+                )
+            }
+            val queryEntities = backup.variantQueries.map { entry ->
+                CachedVariantQueryEntity(
+                    normalizedQuery = entry.normalizedQuery,
+                    displayQuery = entry.displayQuery,
+                    payloadJson = variantAdapter.toJson(entry.payload),
+                    updatedAt = entry.updatedAt,
+                    sourceModel = entry.sourceModel,
+                    webGrounded = entry.webGrounded,
+                )
+            }
+            if (medicineEntities.isNotEmpty()) dao.upsertMedicines(medicineEntities)
+            if (queryEntities.isNotEmpty()) dao.upsertVariantQueries(queryEntities)
+            medicineEntities.size + queryEntities.size
+        }
+    }
+
+    private fun CachedMedicineEntity.toRecord(): CachedMedicineRecord? {
+        val detail = runCatching { detailAdapter.fromJson(detailJson) }.getOrNull() ?: return null
+        return CachedMedicineRecord(
+            cacheKey = cacheKey,
+            detail = detail,
+            isBookmarked = isBookmarked,
+            lastAccessedAt = lastAccessedAt,
+            updatedAt = updatedAt,
+            sourceModel = sourceModel,
+            webGrounded = webGrounded,
+            loadedFromCache = true,
+        )
+    }
+
+    private fun normalizeKey(input: String): String =
+        input.lowercase().trim().replace(Regex("\\s+"), " ")
+}
