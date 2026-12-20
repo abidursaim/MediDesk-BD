@@ -20,21 +20,21 @@ A fast, clean, responsive **Android pharmacy counter medicine lookup & generic a
 - Includes a one-tap **Update DB** action directly on the starting **Dashboard** header as well as auto-sync settings.
 
 ### 2. Clear Dashboard & Tailored Brand / Generic Lookup
-- **Big-Button Starting Dashboard:** Clean counter action buttons for **Brand Name Search** and **Generic Name Search**, plus quick access to pinned **Bookmarks** and **Recent Lookups**.
-- **Brand Search Display:** Shows **Brand Name** large first, followed by **Generic Name** directly beneath, then full equivalent alternatives, brief indications, adult/pediatric dosage, and safety notes.
+- **Big-Button Starting Dashboard:** Clean counter action buttons for **Brand Name Search** and **Generic Name Search**, plus visible **Search via AI** and **AI Chatbot** options that unlock as soon as an OpenRouter API key is added.
+- **Brand Search Display:** Shows **Brand Name** large first, followed by **Generic Name** directly beneath, then brief indications, adult/pediatric dosage, safety notes, and a sticky filterable **Alternative Brands** list with **"Show more"** pagination where clicking any alternative opens that brand's detail page.
 - **Generic Search Display:** Shows **Generic Name** large with **only the Medicine List** underneath for rapid generic-to-brand counter dispensing.
 
 ### 3. Gated OpenRouter AI Integration (Client-Side BYOK)
 - No hardcoded API keys. Enter your own **OpenRouter API key** inside **Settings** (stored locally on-device via Android DataStore).
-- **AI options unlock only after configuring your API key:** **Search via AI** and **AI Chatbot** dashboard buttons, the **Search via AI** mode chip, AI model settings, and **AI Refresh** actions stay hidden until an OpenRouter key is added.
+- **Visible Until Configured, Ready When Needed:** **Search via AI**, **AI Chatbot**, the **Search via AI** mode chip, AI model controls, and **AI Refresh** remain clearly visible in the UI in a locked/disabled state until an OpenRouter API key is provided.
+- **Refined Searchable Model Selector:** Search models live by name, provider, or ID, filter across **All**, **Recommended**, and **Free** tabs, sync live presets from OpenRouter (`Update AI Models`), or pick a custom OpenRouter model ID.
 - **Guided Structured AI Responses (`response_format: { type: "json_object" }`):**
-  - *Disease & General Queries (Search via AI & AI Chatbot):* Automatically responds in exact order:
+  - *Disease & General Queries (Search via AI & AI Chatbot):* Automatically responds in exact order with clean multi-line wrapping:
     1. **Normal Medicine Usage with Common Brands**
     2. **Intense / Strong Medicines**
     3. **Brief Dosage Guide**
   - *Brand / Generic Queries:* Returns **Medicine List**, **Medicine Reasons Brief**, and **Brief Dosage**.
-- **Live OpenRouter Model Sync:** Sync available model presets directly from OpenRouter (`Update AI Models` + optional auto-refresh) or enter a custom OpenRouter model ID, with optional **Web Search Grounding** (`plugins: [{ id: "web" }]`).
-- Supports generating AI responses in **English** or **Bengali (`বাংলা`)** based on the selected app language, with typed error banners for `401/403`, `402`, `429`, network, and parse errors.
+- Supports optional **Web Search Grounding** (`plugins: [{ id: "web" }]`), generating AI responses in **English** or **Bengali (`বাংলা`)**, and typed error banners for `401/403`, `402`, `429`, network, and parse errors.
 
 ### 4. Auto Updates, Local Cache & Counter Preferences
 - **Auto App Update Check:** Checks versioned GitHub Releases (`v*`) for newer `.apk` builds and surfaces a one-tap download banner.
@@ -55,7 +55,7 @@ A fast, clean, responsive **Android pharmacy counter medicine lookup & generic a
 This repository includes an automated workflow at [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) modeled for versioned APK artifacts and GitHub Releases.
 
 ### Automatic Versioned Releases & Artifacts (No Secrets Required)
-1. Update `versionCode` and `versionName` in `app/build.gradle.kts` (currently `versionCode = 4`, `versionName = "1.4.0"`).
+1. Update `versionCode` and `versionName` in `app/build.gradle.kts` (currently `versionCode = 5`, `versionName = "1.5.0"`).
 2. Push to `main` / `master` or trigger **Actions → Build & Release MediDesk APK → Run workflow**.
 3. The workflow builds the APK, runs unit & Robolectric tests, renames outputs to **`MediDesk-v<version>-debug.apk`** (and **`MediDesk-v<version>-release.apk`** when release signing secrets are set) alongside `SHA256SUMS.txt`, uploads the workflow artifact, and publishes the versioned **`v<version>` GitHub Release**.
 4. Pull Requests build, test, and upload artifacts without modifying Releases.
@@ -73,8 +73,8 @@ To generate a signed release APK on `v*` tag pushes, branch pushes, or manual ru
 
 Push a matching version tag to publish a versioned GitHub Release directly:
 ```bash
-git tag v1.4.0
-git push origin v1.4.0
+git tag v1.5.0
+git push origin v1.5.0
 ```
 
 ---

@@ -130,6 +130,17 @@ data class MediDeskStrings(
     val aboutDeveloperRepoLabel: String,
     val aboutVersionFormat: (String, Int) -> String,
     val aboutCatalogAttribution: String,
+    val showMoreAlternatives: (Int) -> String,
+    val showAllAlternatives: (Int) -> String,
+    val showLessAlternatives: String,
+    val aiLockedNote: String,
+    val settingsModelSearchPlaceholder: String,
+    val settingsModelsAll: String,
+    val settingsModelsRecommended: String,
+    val settingsModelsFree: String,
+    val settingsModelsNoMatch: String,
+    val settingsUseCustomTyped: (String) -> String,
+    val settingsAiLockedHint: String,
 )
 
 val EnglishStrings = MediDeskStrings(
@@ -257,6 +268,17 @@ val EnglishStrings = MediDeskStrings(
     aboutDeveloperRepoLabel = "Source Repository",
     aboutVersionFormat = { ver, code -> "Version $ver (Build $code) • MIT License" },
     aboutCatalogAttribution = "Offline catalog merges public MedEx, DGDA & medicinedb datasets.",
+    showMoreAlternatives = { more -> "Show more (+$more)" },
+    showAllAlternatives = { total -> "Show all ($total)" },
+    showLessAlternatives = "Show less",
+    aiLockedNote = "Add OpenRouter key in Settings",
+    settingsModelSearchPlaceholder = "Search models (gemini, claude, deepseek…)",
+    settingsModelsAll = "All",
+    settingsModelsRecommended = "Recommended",
+    settingsModelsFree = "Free",
+    settingsModelsNoMatch = "No matching models found.",
+    settingsUseCustomTyped = { id -> "Use custom ID: $id" },
+    settingsAiLockedHint = "Enter your OpenRouter API key above to unlock AI model selection and web grounding.",
 )
 
 val BengaliStrings = MediDeskStrings(
@@ -384,6 +406,17 @@ val BengaliStrings = MediDeskStrings(
     aboutDeveloperRepoLabel = "সোর্স কোড (GitHub)",
     aboutVersionFormat = { ver, code -> "সংস্করণ $ver (বিল্ড $code) • MIT লাইসেন্স" },
     aboutCatalogAttribution = "অফলাইন ডেটাবেজে MedEx, DGDA ও medicinedb তথ্যসূত্র সংযুক্ত রয়েছে।",
+    showMoreAlternatives = { more -> "আরও দেখুন (+$more)" },
+    showAllAlternatives = { total -> "সব দেখুন ($total)" },
+    showLessAlternatives = "সংক্ষেপ করুন",
+    aiLockedNote = "সেটিংসে OpenRouter কী যোগ করুন",
+    settingsModelSearchPlaceholder = "মডেল খুঁজুন (gemini, claude, deepseek…)",
+    settingsModelsAll = "সব",
+    settingsModelsRecommended = "প্রস্তাবিত",
+    settingsModelsFree = "ফ্রি",
+    settingsModelsNoMatch = "কোনো মডেল পাওয়া যায়নি।",
+    settingsUseCustomTyped = { id -> "কাস্টম আইডি ব্যবহার করুন: $id" },
+    settingsAiLockedHint = "মডেল নির্বাচন ও ওয়েব গ্রাউন্ডিং চালু করতে উপরে আপনার OpenRouter কী দিন।",
 )
 
 val LocalStrings = staticCompositionLocalOf { EnglishStrings }

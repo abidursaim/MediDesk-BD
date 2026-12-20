@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
@@ -19,19 +20,26 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -95,6 +103,7 @@ private enum class ActiveDestination {
     DETAIL,
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MediDeskApp(
     viewModel: MediDeskViewModel = viewModel(),
@@ -187,6 +196,9 @@ fun MediDeskApp(
         fontScaleMode = uiState.settings.fontScale,
     ) {
         val semantic = LocalMediDeskColors.current
+        val isImeVisible = WindowInsets.isImeVisible
+        val showDisclaimerBar = uiState.disclaimerDismissed == false && !isImeVisible
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -194,8 +206,16 @@ fun MediDeskApp(
         ) {
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
-                contentWindowInsets = WindowInsets.safeDrawing,
-                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                snackbarHost = {
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier.windowInsetsPadding(
+                            WindowInsets.navigationBars.union(WindowInsets.ime)
+                                .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+                        ),
+                    )
+                },
                 topBar = {
                     MediDeskTopBar(
                         showBackButton = destination != ActiveDestination.DASHBOARD || hasActiveSubSearch,
@@ -215,8 +235,8 @@ fun MediDeskApp(
                 },
                 bottomBar = {
                     AnimatedVisibility(
-                        visible = uiState.disclaimerDismissed == false,
-                        exit = fadeOut() + shrinkVertically(),
+                        visible = showDisclaimerBar,
+                        exit = if (isImeVisible) ExitTransition.None else fadeOut() + shrinkVertically(),
                     ) {
                         DisclaimerFooter(
                             onDismiss = { viewModel.dismissDisclaimer() },
@@ -224,21 +244,23 @@ fun MediDeskApp(
                     }
                 },
             ) { innerPadding ->
+                val contentBottomModifier = if (showDisclaimerBar) {
+                    Modifier.imePadding()
+                } else {
+                    Modifier.windowInsetsPadding(
+                        WindowInsets.navigationBars.union(WindowInsets.ime)
+                            .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+                    )
+                }
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
-                        .imePadding(),
+                        .then(contentBottomModifier),
                 ) {
                     val isWideScreen = maxWidth >= 840.dp
                     val searchScrollState = rememberScrollState()
-                    val detailScrollState = rememberScrollState()
                     val activeDetailKey = (uiState.detailState as? DetailUiState.Success)?.record?.cacheKey
-                    LaunchedEffect(destination, activeDetailKey) {
-                        if (destination == ActiveDestination.DETAIL) {
-                            detailScrollState.scrollTo(0)
-                        }
-                    }
 
                     Row(modifier = Modifier.fillMaxSize()) {
                         if (isWideScreen) {
@@ -292,28 +314,22 @@ fun MediDeskApp(
                                     }
 
                                     ActiveDestination.DETAIL -> {
-                                        Column(
+                                        MedicineDetailView(
+                                            detailState = uiState.detailState,
+                                            isRefreshing = uiState.isRefreshingDetail,
+                                            hasApiKey = uiState.settings.hasApiKey,
+                                            showPrices = uiState.settings.showPrices,
+                                            showSafetyNotes = uiState.settings.showSafetyNotes,
+                                            alternativeFilter = uiState.alternativeFilter,
+                                            onAlternativeFilterChange = { viewModel.updateAlternativeFilter(it) },
+                                            onSelectAlternative = { viewModel.openAlternativeBrand(it) },
+                                            onToggleBookmark = { viewModel.toggleBookmark(it) },
+                                            onRefreshFromAi = { viewModel.refreshCurrentDetail() },
+                                            onOpenSettings = { viewModel.openSettings() },
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .widthIn(max = 820.dp)
-                                                .verticalScroll(detailScrollState)
-                                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                                        ) {
-                                            MedicineDetailView(
-                                                detailState = uiState.detailState,
-                                                isRefreshing = uiState.isRefreshingDetail,
-                                                hasApiKey = uiState.settings.hasApiKey,
-                                                showPrices = uiState.settings.showPrices,
-                                                showSafetyNotes = uiState.settings.showSafetyNotes,
-                                                alternativeFilter = uiState.alternativeFilter,
-                                                onAlternativeFilterChange = { viewModel.updateAlternativeFilter(it) },
-                                                onToggleBookmark = { viewModel.toggleBookmark(it) },
-                                                onRefreshFromAi = { viewModel.refreshCurrentDetail() },
-                                                onOpenSettings = { viewModel.openSettings() },
-                                            )
-                                            Spacer(modifier = Modifier.height(10.dp))
-                                        }
+                                                .widthIn(max = 820.dp),
+                                        )
                                     }
 
                                     ActiveDestination.DASHBOARD -> {

@@ -190,12 +190,57 @@ object OpenRouterPresets {
         ModelPreset(
             id = "google/gemini-2.5-flash",
             label = "google/gemini-2.5-flash",
-            subtitle = "Fast & low-cost",
+            subtitle = "Google • Fast & low-cost clinical JSON",
+        ),
+        ModelPreset(
+            id = "google/gemini-2.5-pro",
+            label = "google/gemini-2.5-pro",
+            subtitle = "Google • Deep clinical reasoning",
         ),
         ModelPreset(
             id = "deepseek/deepseek-chat",
             label = "deepseek/deepseek-chat",
-            subtitle = "Strong pharmacology recall",
+            subtitle = "DeepSeek • Strong pharmacology recall",
+        ),
+        ModelPreset(
+            id = "deepseek/deepseek-r1",
+            label = "deepseek/deepseek-r1",
+            subtitle = "DeepSeek • Step-by-step reasoning",
+        ),
+        ModelPreset(
+            id = "openai/gpt-4o-mini",
+            label = "openai/gpt-4o-mini",
+            subtitle = "OpenAI • Reliable structured formatting",
+        ),
+        ModelPreset(
+            id = "openai/gpt-4.1-mini",
+            label = "openai/gpt-4.1-mini",
+            subtitle = "OpenAI • Crisp fast clinical summaries",
+        ),
+        ModelPreset(
+            id = "anthropic/claude-3.5-haiku",
+            label = "anthropic/claude-3.5-haiku",
+            subtitle = "Anthropic • High-precision concise guidance",
+        ),
+        ModelPreset(
+            id = "anthropic/claude-3.7-sonnet",
+            label = "anthropic/claude-3.7-sonnet",
+            subtitle = "Anthropic • Nuanced clinical analysis",
+        ),
+        ModelPreset(
+            id = "meta-llama/llama-3.3-70b-instruct",
+            label = "meta-llama/llama-3.3-70b-instruct",
+            subtitle = "Meta Llama 3.3 70B • Open weights",
+        ),
+        ModelPreset(
+            id = "qwen/qwen-2.5-72b-instruct",
+            label = "qwen/qwen-2.5-72b-instruct",
+            subtitle = "Qwen 2.5 72B • Multilingual & accurate",
+        ),
+        ModelPreset(
+            id = "mistralai/mistral-small-3.1-24b-instruct:free",
+            label = "mistralai/mistral-small-3.1-24b-instruct:free",
+            subtitle = "Mistral • Free tier",
         ),
     )
 }

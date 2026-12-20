@@ -12,6 +12,7 @@ import com.example.data.local.SyncMetadata
 import com.example.data.model.AiChatMessage
 import com.example.data.model.AiGuidedMedicineItem
 import com.example.data.model.AiGuidedResponse
+import com.example.data.model.AlternativeBrand
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
 import com.example.data.model.AppUpdateInfo
@@ -284,6 +285,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     private var lastSelectedVariant: VariantSuggestion? = null
     private var lastSelectedCacheKey: String? = null
     private var lastOpenedFromGeneric: Boolean = false
+    private val detailBackStack = ArrayList<Pair<CachedMedicineRecord, Boolean>>()
 
     init {
         viewModelScope.launch {
@@ -327,6 +329,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         debounceJob?.cancel()
         searchJob?.cancel()
         _isChatbotOpen.value = false
+        detailBackStack.clear()
         _detailState.value = DetailUiState.None
         _searchMode.value = mode
         _isSearchModeActive.value = true
@@ -486,6 +489,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         if (query.isEmpty()) return
 
         _isSearchModeActive.value = true
+        detailBackStack.clear()
         _detailState.value = DetailUiState.None
         _alternativeFilter.value = ""
 
@@ -592,12 +596,63 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         _isSearchModeActive.value = false
     }
 
+    fun openAlternativeBrand(alternative: AlternativeBrand) {
+        val currentSuccess = _detailState.value as? DetailUiState.Success
+        val currentDetail = currentSuccess?.record?.detail
+        if (currentSuccess != null) {
+            if (currentDetail?.searchedBrand.equals(alternative.brandName, ignoreCase = true) &&
+                (alternative.strengthAndForm.isBlank() ||
+                    alternative.strengthAndForm.contains(currentDetail?.strength.orEmpty(), ignoreCase = true))
+            ) {
+                return
+            }
+            if (detailBackStack.size >= 8) {
+                detailBackStack.removeAt(0)
+            }
+            detailBackStack.add(currentSuccess.record to currentSuccess.fromGenericSearch)
+        }
+        val variant = VariantSuggestion(
+            brandName = alternative.brandName,
+            genericName = currentDetail?.genericName.orEmpty(),
+            strength = currentDetail?.strength.orEmpty(),
+            dosageForm = currentDetail?.dosageForm.orEmpty(),
+            manufacturer = alternative.company,
+            approxMrpBdt = alternative.approxMrpBdt.takeUnless {
+                it.equals("Price unavailable", ignoreCase = true)
+            },
+            dar = alternative.dar,
+        )
+        selectVariantInternal(
+            variant = variant,
+            forceRefresh = false,
+            fromGeneric = false,
+            preserveBackStack = true,
+        )
+    }
+
     fun selectVariant(
         variant: VariantSuggestion,
         forceRefresh: Boolean = false,
         fromGeneric: Boolean = (_searchMode.value == SearchMode.GENERIC),
     ) {
+        selectVariantInternal(
+            variant = variant,
+            forceRefresh = forceRefresh,
+            fromGeneric = fromGeneric,
+            preserveBackStack = false,
+        )
+    }
+
+    private fun selectVariantInternal(
+        variant: VariantSuggestion,
+        forceRefresh: Boolean,
+        fromGeneric: Boolean,
+        preserveBackStack: Boolean,
+    ) {
         detailJob?.cancel()
+        if (!preserveBackStack && !forceRefresh) {
+            detailBackStack.clear()
+        }
         lastSelectedVariant = variant
         lastSelectedCacheKey = variant.cacheKey
         lastOpenedFromGeneric = fromGeneric
@@ -670,6 +725,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
 
     fun openCachedRecord(record: CachedMedicineRecord) {
         detailJob?.cancel()
+        detailBackStack.clear()
         _isChatbotOpen.value = false
         val variant = VariantSuggestion(
             brandName = record.detail.searchedBrand,
@@ -739,9 +795,25 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
 
     fun navigateBackFromDetail() {
         detailJob?.cancel()
-        _detailState.value = DetailUiState.None
-        _alternativeFilter.value = ""
         _isRefreshingDetail.value = false
+        _alternativeFilter.value = ""
+        if (detailBackStack.isNotEmpty()) {
+            val (previousRecord, previousFromGeneric) = detailBackStack.removeAt(detailBackStack.lastIndex)
+            lastSelectedVariant = VariantSuggestion(
+                brandName = previousRecord.detail.searchedBrand,
+                genericName = previousRecord.detail.genericName,
+                strength = previousRecord.detail.strength,
+                dosageForm = previousRecord.detail.dosageForm,
+            )
+            lastSelectedCacheKey = previousRecord.cacheKey
+            lastOpenedFromGeneric = previousFromGeneric
+            _detailState.value = DetailUiState.Success(
+                record = previousRecord,
+                fromGenericSearch = previousFromGeneric,
+            )
+            return
+        }
+        _detailState.value = DetailUiState.None
     }
 
     fun toggleBookmark(record: CachedMedicineRecord) {

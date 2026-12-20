@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,21 +9,29 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ChildCare
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Public
@@ -34,12 +43,18 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.OfflineCatalogDatabase
+import com.example.data.model.AlternativeBrand
 import com.example.data.model.AppLanguage
 import com.example.data.model.CachedMedicineRecord
 import com.example.data.model.DosageSection
@@ -59,7 +75,10 @@ import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalMediDeskColors
 import com.example.ui.viewmodel.DetailUiState
 
-@OptIn(ExperimentalLayoutApi::class)
+private const val INITIAL_ALT_BATCH = 10
+private const val ALT_PAGE_STEP = 15
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun MedicineDetailView(
     detailState: DetailUiState,
@@ -69,6 +88,7 @@ fun MedicineDetailView(
     showSafetyNotes: Boolean,
     alternativeFilter: String,
     onAlternativeFilterChange: (String) -> Unit,
+    onSelectAlternative: (AlternativeBrand) -> Unit,
     onToggleBookmark: (CachedMedicineRecord) -> Unit,
     onRefreshFromAi: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -81,7 +101,9 @@ fun MedicineDetailView(
 
         is DetailUiState.Loading -> {
             Column(
-                modifier = modifier.fillMaxWidth(),
+                modifier = modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
@@ -107,7 +129,7 @@ fun MedicineDetailView(
                 error = detailState.error,
                 onOpenSettings = onOpenSettings,
                 onRetry = onRefreshFromAi,
-                modifier = modifier,
+                modifier = modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             )
         }
 
@@ -142,71 +164,93 @@ fun MedicineDetailView(
                 }
             }
 
-            Column(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .testTag("medicine_detail_dashboard"),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                // 1. Minimal Forest Emerald Hero Header (Generic + Strength)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(semantic.heroStart, semantic.heroEnd),
-                            ),
-                        )
-                        .padding(20.dp),
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                StatusPill(
-                                    label = when {
-                                        isOfflineCatalog -> strings.badgeOfflineIndex
-                                        record.loadedFromCache -> strings.badgeCachedLocally
-                                        else -> strings.badgeLiveAi
-                                    },
-                                    containerColor = Color.White.copy(alpha = 0.18f),
-                                    contentColor = Color.White,
-                                    icon = when {
-                                        isOfflineCatalog -> Icons.Rounded.OfflinePin
-                                        record.loadedFromCache -> Icons.Rounded.CloudDone
-                                        else -> Icons.Rounded.AutoAwesome
-                                    },
-                                )
-                                if (!detail.dar.isNullOrBlank() && !isGenericOnlyMode) {
-                                    StatusPill(
-                                        label = "DAR ${detail.dar}",
-                                        containerColor = Color.White.copy(alpha = 0.14f),
-                                        contentColor = Color.White,
-                                    )
-                                }
-                                if (record.webGrounded) {
-                                    StatusPill(
-                                        label = strings.badgeWebVerified,
-                                        containerColor = Color.White.copy(alpha = 0.16f),
-                                        contentColor = Color.White,
-                                        icon = Icons.Rounded.Public,
-                                    )
-                                }
-                            }
+            val listState = rememberLazyListState()
+            var visibleAltLimit by remember(record.cacheKey, isGenericOnlyMode) {
+                mutableIntStateOf(INITIAL_ALT_BATCH)
+            }
 
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (hasApiKey) {
+            LaunchedEffect(record.cacheKey, isGenericOnlyMode) {
+                listState.scrollToItem(0)
+            }
+
+            val effectiveLimit = if (alternativeFilter.isNotBlank()) {
+                maxOf(visibleAltLimit, 20)
+            } else {
+                visibleAltLimit
+            }
+            val displayedAlternatives = remember(filteredAlternatives, effectiveLimit) {
+                filteredAlternatives.take(effectiveLimit)
+            }
+
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = modifier
+                    .fillMaxSize()
+                    .testTag("medicine_detail_dashboard"),
+            ) {
+                // 1. Minimal Forest Emerald Hero Header (Brand/Generic + Strength)
+                item(key = "detail_hero") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 4.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(semantic.heroStart, semantic.heroEnd),
+                                ),
+                            )
+                            .padding(20.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    StatusPill(
+                                        label = when {
+                                            isOfflineCatalog -> strings.badgeOfflineIndex
+                                            record.loadedFromCache -> strings.badgeCachedLocally
+                                            else -> strings.badgeLiveAi
+                                        },
+                                        containerColor = Color.White.copy(alpha = 0.18f),
+                                        contentColor = Color.White,
+                                        icon = when {
+                                            isOfflineCatalog -> Icons.Rounded.OfflinePin
+                                            record.loadedFromCache -> Icons.Rounded.CloudDone
+                                            else -> Icons.Rounded.AutoAwesome
+                                        },
+                                    )
+                                    if (!detail.dar.isNullOrBlank() && !isGenericOnlyMode) {
+                                        StatusPill(
+                                            label = "DAR ${detail.dar}",
+                                            containerColor = Color.White.copy(alpha = 0.14f),
+                                            contentColor = Color.White,
+                                        )
+                                    }
+                                    if (record.webGrounded) {
+                                        StatusPill(
+                                            label = strings.badgeWebVerified,
+                                            containerColor = Color.White.copy(alpha = 0.16f),
+                                            contentColor = Color.White,
+                                            icon = Icons.Rounded.Public,
+                                        )
+                                    }
+                                }
+
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    // AI Refresh stays visible even before API key is added, disabled until configured
                                     IconButton(
                                         onClick = onRefreshFromAi,
-                                        enabled = !isRefreshing,
+                                        enabled = hasApiKey && !isRefreshing,
                                         modifier = Modifier.testTag("refresh_from_ai_button"),
                                     ) {
                                         if (isRefreshing) {
@@ -219,193 +263,274 @@ fun MedicineDetailView(
                                             Icon(
                                                 imageVector = Icons.Rounded.Refresh,
                                                 contentDescription = strings.actionRefreshAi,
-                                                tint = Color.White,
+                                                tint = Color.White.copy(alpha = if (hasApiKey) 1f else 0.36f),
                                             )
                                         }
                                     }
+                                    IconButton(
+                                        onClick = { onToggleBookmark(record) },
+                                        modifier = Modifier.testTag("detail_bookmark_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (record.isBookmarked) {
+                                                Icons.Rounded.Bookmark
+                                            } else {
+                                                Icons.Rounded.BookmarkBorder
+                                            },
+                                            contentDescription = if (record.isBookmarked) {
+                                                strings.actionRemoveBookmark
+                                            } else {
+                                                strings.actionBookmark
+                                            },
+                                            tint = if (record.isBookmarked) Color(0xFFFCD34D) else Color.White,
+                                        )
+                                    }
                                 }
-                                IconButton(
-                                    onClick = { onToggleBookmark(record) },
-                                    modifier = Modifier.testTag("detail_bookmark_button"),
-                                ) {
-                                    Icon(
-                                        imageVector = if (record.isBookmarked) {
-                                            Icons.Rounded.Bookmark
-                                        } else {
-                                            Icons.Rounded.BookmarkBorder
-                                        },
-                                        contentDescription = if (record.isBookmarked) {
-                                            strings.actionRemoveBookmark
-                                        } else {
-                                            strings.actionBookmark
-                                        },
-                                        tint = if (record.isBookmarked) Color(0xFFFCD34D) else Color.White,
+                            }
+
+                            if (isGenericOnlyMode) {
+                                val genericHeroHeading = buildString {
+                                    append(detail.genericName.ifBlank { detail.searchedBrand })
+                                    if (detail.strength.isNotBlank()) {
+                                        append(" — ")
+                                        append(detail.strength)
+                                    }
+                                }
+                                Text(
+                                    text = genericHeroHeading,
+                                    style = MaterialTheme.typography.displaySmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    modifier = Modifier.testTag("detail_hero_generic_heading"),
+                                )
+                                val subLine = listOf(localizedForm, localizedClass)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" · ")
+                                if (subLine.isNotBlank()) {
+                                    Text(
+                                        text = subLine,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.White.copy(alpha = 0.88f),
                                     )
                                 }
-                            }
-                        }
-
-                        if (isGenericOnlyMode) {
-                            val genericHeroHeading = buildString {
-                                append(detail.genericName.ifBlank { detail.searchedBrand })
-                                if (detail.strength.isNotBlank()) {
-                                    append(" — ")
-                                    append(detail.strength)
+                            } else {
+                                val brandHeroHeading = buildString {
+                                    append(detail.searchedBrand.ifBlank { detail.genericName })
+                                    if (detail.strength.isNotBlank()) {
+                                        append(" — ")
+                                        append(detail.strength)
+                                    }
                                 }
-                            }
-                            Text(
-                                text = genericHeroHeading,
-                                style = MaterialTheme.typography.displaySmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                modifier = Modifier.testTag("detail_hero_generic_heading"),
-                            )
-                            val subLine = listOf(localizedForm, localizedClass)
-                                .filter { it.isNotBlank() }
-                                .joinToString(" · ")
-                            if (subLine.isNotBlank()) {
                                 Text(
-                                    text = subLine,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color.White.copy(alpha = 0.88f),
+                                    text = brandHeroHeading,
+                                    style = MaterialTheme.typography.displaySmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    modifier = Modifier.testTag("detail_hero_brand_heading"),
                                 )
-                            }
-                        } else {
-                            // Brand Search: Brand Name shown LARGE FIRST, then Generic Name directly underneath
-                            val brandHeroHeading = buildString {
-                                append(detail.searchedBrand.ifBlank { detail.genericName })
-                                if (detail.strength.isNotBlank()) {
-                                    append(" — ")
-                                    append(detail.strength)
+                                if (detail.genericName.isNotBlank()) {
+                                    Text(
+                                        text = "${strings.genericLabelPrefix}${detail.genericName}",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White.copy(alpha = 0.96f),
+                                        modifier = Modifier.testTag("detail_hero_generic_sub"),
+                                    )
                                 }
-                            }
-                            Text(
-                                text = brandHeroHeading,
-                                style = MaterialTheme.typography.displaySmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                modifier = Modifier.testTag("detail_hero_brand_heading"),
-                            )
-                            if (detail.genericName.isNotBlank()) {
-                                Text(
-                                    text = "${strings.genericLabelPrefix}${detail.genericName}",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White.copy(alpha = 0.96f),
-                                    modifier = Modifier.testTag("detail_hero_generic_sub"),
-                                )
-                            }
-                            val subLine = listOf(localizedForm, localizedClass)
-                                .filter { it.isNotBlank() }
-                                .joinToString(" · ")
-                            if (subLine.isNotBlank()) {
-                                Text(
-                                    text = subLine,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color.White.copy(alpha = 0.84f),
-                                )
+                                val subLine = listOf(localizedForm, localizedClass)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" · ")
+                                if (subLine.isNotBlank()) {
+                                    Text(
+                                        text = subLine,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.White.copy(alpha = 0.84f),
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                // 2. Alternative Brands in Bangladesh (clean single table card with dividers)
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, semantic.cardBorder),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                // 2. Sticky Medicine List Header + Search/Filter Brand or Company Bar
+                stickyHeader(key = "alternatives_sticky_header") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.background)
+                            .padding(vertical = 2.dp)
+                            .testTag("alternatives_sticky_header"),
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, semantic.cardBorder),
+                            shadowElevation = 2.dp,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(
-                                text = strings.alternativesTitle,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = strings.alternativesSubtitle(detail.alternatives.size),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                            Column(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = strings.alternativesTitle,
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = strings.alternativesSubtitle(detail.alternatives.size),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (filteredAlternatives.isNotEmpty() && displayedAlternatives.size < filteredAlternatives.size) {
+                                        StatusPill(
+                                            label = "${displayedAlternatives.size}/${filteredAlternatives.size}",
+                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        )
+                                    }
+                                }
 
-                        if (detail.alternatives.size > 4) {
-                            OutlinedTextField(
-                                value = alternativeFilter,
-                                onValueChange = onAlternativeFilterChange,
-                                placeholder = { Text(strings.actionFilterBrands) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Search,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
+                                if (detail.alternatives.size > 3) {
+                                    OutlinedTextField(
+                                        value = alternativeFilter,
+                                        onValueChange = onAlternativeFilterChange,
+                                        placeholder = {
+                                            Text(
+                                                text = strings.actionFilterBrands,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Search,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            if (alternativeFilter.isNotEmpty()) {
+                                                IconButton(
+                                                    onClick = { onAlternativeFilterChange("") },
+                                                    modifier = Modifier.testTag("alternative_filter_clear_button"),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Clear,
+                                                        contentDescription = strings.actionClear,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                            unfocusedBorderColor = semantic.cardBorder,
+                                            focusedContainerColor = MaterialTheme.colorScheme.background,
+                                            unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("alternative_filter_input"),
                                     )
-                                },
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                    unfocusedBorderColor = semantic.cardBorder,
-                                    focusedContainerColor = MaterialTheme.colorScheme.background,
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.background,
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                                    .testTag("alternative_filter_input"),
-                            )
-                        } else {
-                            Spacer(modifier = Modifier.height(8.dp))
+                                }
+                            }
                         }
+                    }
+                }
 
-                        HorizontalDivider(color = semantic.subtleDivider)
-
-                        if (filteredAlternatives.isEmpty()) {
+                // 3. Clickable Alternative Medicines List + "Show More" Pagination
+                if (filteredAlternatives.isEmpty()) {
+                    item(key = "alternatives_empty") {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, semantic.cardBorder),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
                             Text(
                                 text = strings.noMatchingAlts,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(16.dp),
                             )
-                        } else {
-                            filteredAlternatives.forEachIndexed { idx, alt ->
-                                val localizedPrice = MedicineBnLocalizer.localizePrice(
-                                    alt.approxMrpBdt.ifBlank { "Price unavailable" },
-                                    strings.language,
-                                )
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 13.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                        }
+                    }
+                } else {
+                    itemsIndexed(
+                        items = displayedAlternatives,
+                        key = { idx, alt -> "${idx}_${alt.brandName}_${alt.company}_${alt.strengthAndForm}" },
+                    ) { idx, alt ->
+                        val localizedPrice = MedicineBnLocalizer.localizePrice(
+                            alt.approxMrpBdt.ifBlank { "Price unavailable" },
+                            strings.language,
+                        )
+                        val isCurrentBrand = alt.brandName.equals(detail.searchedBrand, ignoreCase = true)
+
+                        Surface(
+                            onClick = { onSelectAlternative(alt) },
+                            color = if (isCurrentBrand) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isCurrentBrand) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                } else {
+                                    semantic.cardBorder
+                                },
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("alternative_item_$idx"),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = alt.brandName,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = listOf(alt.company, alt.strengthAndForm)
-                                                .filter { it.isNotBlank() }
-                                                .joinToString(" · "),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
+                                    Text(
+                                        text = alt.brandName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = listOf(alt.company, alt.strengthAndForm)
+                                            .filter { it.isNotBlank() }
+                                            .joinToString(" · "),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
                                     if (showPrices) {
-                                        Spacer(modifier = Modifier.width(12.dp))
                                         Column(horizontalAlignment = Alignment.End) {
                                             Text(
                                                 text = localizedPrice,
@@ -430,61 +555,210 @@ fun MedicineDetailView(
                                             )
                                         }
                                     }
-                                }
-                                if (idx < filteredAlternatives.lastIndex) {
-                                    HorizontalDivider(
-                                        color = semantic.subtleDivider,
-                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = "Open ${alt.brandName}",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(18.dp),
                                     )
+                                }
+                            }
+                        }
+                    }
+
+                    val remaining = filteredAlternatives.size - displayedAlternatives.size
+                    if (remaining > 0 || (effectiveLimit > INITIAL_ALT_BATCH && filteredAlternatives.size > INITIAL_ALT_BATCH)) {
+                        item(key = "alternatives_pagination") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (remaining > 0) {
+                                    val nextStep = minOf(ALT_PAGE_STEP, remaining)
+                                    OutlinedButton(
+                                        onClick = { visibleAltLimit = effectiveLimit + ALT_PAGE_STEP },
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("show_more_alternatives_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ExpandMore,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(strings.showMoreAlternatives(nextStep))
+                                    }
+                                    TextButton(
+                                        onClick = { visibleAltLimit = filteredAlternatives.size },
+                                        modifier = Modifier.testTag("show_all_alternatives_button"),
+                                    ) {
+                                        Text(strings.showAllAlternatives(filteredAlternatives.size))
+                                    }
+                                } else {
+                                    TextButton(
+                                        onClick = { visibleAltLimit = INITIAL_ALT_BATCH },
+                                        modifier = Modifier.testTag("show_less_alternatives_button"),
+                                    ) {
+                                        Text(strings.showLessAlternatives)
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                // 3. What It Is Needed For + Dosage + Safety Notes (shown for Brand Search; omitted in Generic-only list mode)
+                // 4. What It Is Needed For + Dosage + Safety Notes (shown for Brand Search; omitted in Generic-only list mode)
                 if (!isGenericOnlyMode) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, semantic.cardBorder),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                            text = strings.usesTitle,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        if (localizedUses.isEmpty()) {
+                    item(key = "reasons_brief") {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.dp, semantic.cardBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text(
+                                    text = strings.usesTitle,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                if (localizedUses.isEmpty()) {
+                                    Text(
+                                        text = strings.usesFallback,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                } else {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        localizedUses.forEach { bullet ->
+                                            Row(
+                                                verticalAlignment = Alignment.Top,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .padding(top = 9.dp)
+                                                        .size(6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primary),
+                                                )
+                                                Text(
+                                                    text = bullet,
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "dosage_guide") {
+                        Column(
+                            modifier = Modifier.padding(top = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
                             Text(
-                                text = strings.usesFallback,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = strings.dosageGuideTitle,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 2.dp),
                             )
-                        } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                localizedUses.forEach { bullet ->
+
+                            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                val sideBySide = maxWidth >= 520.dp
+                                if (sideBySide) {
                                     Row(
-                                        verticalAlignment = Alignment.Top,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .padding(top = 9.dp)
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primary),
-                                        )
-                                        Text(
-                                            text = bullet,
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = MaterialTheme.colorScheme.onSurface,
+                                        DosageCard(
+                                            title = strings.adultDoseTitle,
+                                            dose = localizedAdultDose,
+                                            isPediatric = false,
                                             modifier = Modifier.weight(1f),
+                                        )
+                                        DosageCard(
+                                            title = strings.childDoseTitle,
+                                            dose = localizedChildDose,
+                                            isPediatric = true,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                } else {
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        DosageCard(
+                                            title = strings.adultDoseTitle,
+                                            dose = localizedAdultDose,
+                                            isPediatric = false,
+                                        )
+                                        DosageCard(
+                                            title = strings.childDoseTitle,
+                                            dose = localizedChildDose,
+                                            isPediatric = true,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (showSafetyNotes && (!detail.pregnancyCategory.isNullOrBlank() || !detail.sideEffects.isNullOrBlank() || !detail.contraindications.isNullOrBlank())) {
+                        item(key = "safety_notes") {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(18.dp),
+                                border = BorderStroke(1.dp, semantic.cardBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    val isBn = strings.language == AppLanguage.BN
+                                    Text(
+                                        text = if (isBn) "নিরাপত্তা ও সতর্কতা" else "Safety Notes",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    if (!detail.pregnancyCategory.isNullOrBlank()) {
+                                        Text(
+                                            text = "${if (isBn) "গর্ভাবস্থায়" else "Pregnancy"}: ${detail.pregnancyCategory}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (!detail.contraindications.isNullOrBlank()) {
+                                        Text(
+                                            text = "${if (isBn) "সতর্কতা / নিষেধাজ্ঞা" else "Precautions / Contraindications"}: ${detail.contraindications}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (!detail.sideEffects.isNullOrBlank()) {
+                                        Text(
+                                            text = "${if (isBn) "পার্শ্বপ্রতিক্রিয়া" else "Side effects"}: ${detail.sideEffects}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                 }
@@ -493,104 +767,15 @@ fun MedicineDetailView(
                     }
                 }
 
-                // 4. Brief Dosage Guide (Adult & Child)
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = strings.dosageGuideTitle,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 2.dp),
-                    )
-
-                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                        val sideBySide = maxWidth >= 520.dp
-                        if (sideBySide) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                DosageCard(
-                                    title = strings.adultDoseTitle,
-                                    dose = localizedAdultDose,
-                                    isPediatric = false,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                DosageCard(
-                                    title = strings.childDoseTitle,
-                                    dose = localizedChildDose,
-                                    isPediatric = true,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                DosageCard(
-                                    title = strings.adultDoseTitle,
-                                    dose = localizedAdultDose,
-                                    isPediatric = false,
-                                )
-                                DosageCard(
-                                    title = strings.childDoseTitle,
-                                    dose = localizedChildDose,
-                                    isPediatric = true,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (showSafetyNotes && (!detail.pregnancyCategory.isNullOrBlank() || !detail.sideEffects.isNullOrBlank() || !detail.contraindications.isNullOrBlank())) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, semantic.cardBorder),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            val isBn = strings.language == AppLanguage.BN
-                            Text(
-                                text = if (isBn) "নিরাপত্তা ও সতর্কতা" else "Safety Notes",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            if (!detail.pregnancyCategory.isNullOrBlank()) {
-                                Text(
-                                    text = "${if (isBn) "গর্ভাবস্থায়" else "Pregnancy"}: ${detail.pregnancyCategory}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (!detail.contraindications.isNullOrBlank()) {
-                                Text(
-                                    text = "${if (isBn) "সতর্কতা / নিষেধাজ্ঞা" else "Precautions / Contraindications"}: ${detail.contraindications}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (!detail.sideEffects.isNullOrBlank()) {
-                                Text(
-                                    text = "${if (isBn) "পার্শ্বপ্রতিক্রিয়া" else "Side effects"}: ${detail.sideEffects}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-                }
-
                 if (record.sourceModel.isNotBlank()) {
-                    Text(
-                        text = "${strings.modelLabelPrefix}${record.sourceModel}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
+                    item(key = "source_model") {
+                        Text(
+                            text = "${strings.modelLabelPrefix}${record.sourceModel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                        )
+                    }
                 }
             }
         }

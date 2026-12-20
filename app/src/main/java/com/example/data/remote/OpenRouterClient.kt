@@ -370,6 +370,7 @@ class OpenRouterClient(
 
     /**
      * Queries OpenRouter's public models endpoint to update available AI model presets.
+     * Preserves curated clinical picks at the top followed by the full searchable OpenRouter catalog.
      */
     suspend fun fetchAvailableModels(): Result<List<ModelPreset>> = withContext(Dispatchers.IO) {
         val request = Request.Builder()
@@ -386,32 +387,47 @@ class OpenRouterClient(
                 }
                 val root = JSONObject(response.body?.string().orEmpty())
                 val arr = root.optJSONArray("data") ?: JSONArray()
-                val availableIds = HashMap<String, String>(arr.length())
+
+                data class RemoteModelMeta(
+                    val id: String,
+                    val name: String,
+                    val contextLength: Int,
+                    val isFree: Boolean,
+                )
+
+                val availableMap = LinkedHashMap<String, RemoteModelMeta>(arr.length())
                 for (i in 0 until arr.length()) {
                     val item = arr.optJSONObject(i) ?: continue
-                    val id = item.optString("id")
-                    val name = item.optString("name").ifBlank { id }
-                    if (id.isNotBlank()) availableIds[id] = name
+                    val id = item.optString("id").trim()
+                    if (id.isBlank()) continue
+                    val name = item.optString("name").trim().ifBlank { id }
+                    val ctx = item.optInt("context_length", 0)
+                    val pricing = item.optJSONObject("pricing")
+                    val promptPrice = pricing?.optString("prompt")?.toDoubleOrNull() ?: -1.0
+                    val completionPrice = pricing?.optString("completion")?.toDoubleOrNull() ?: -1.0
+                    val isFree = id.endsWith(":free", ignoreCase = true) ||
+                        (promptPrice == 0.0 && completionPrice == 0.0)
+                    availableMap[id] = RemoteModelMeta(id, name, ctx, isFree)
                 }
 
-                val curatedIds = listOf(
+                val curated = listOf(
                     "openrouter/auto" to "Default — auto-select best speed & accuracy",
-                    "google/gemini-2.5-flash" to "Fast & cost-efficient medical JSON",
-                    "deepseek/deepseek-chat" to "Strong pharmacology & generic recall",
-                    "openai/gpt-4o-mini" to "Reliable structured clinical formatting",
-                    "anthropic/claude-3.5-haiku" to "High-precision concise guidance",
+                    "google/gemini-2.5-flash" to "Recommended • Fast & low-cost clinical JSON",
+                    "google/gemini-2.5-pro" to "Recommended • Deep clinical reasoning",
+                    "deepseek/deepseek-chat" to "Recommended • Strong pharmacology recall",
+                    "deepseek/deepseek-r1" to "Recommended • Step-by-step reasoning",
+                    "openai/gpt-4o-mini" to "Recommended • Reliable structured formatting",
+                    "openai/gpt-4.1-mini" to "Recommended • Crisp clinical summaries",
+                    "anthropic/claude-3.5-haiku" to "Recommended • High-precision concise guidance",
+                    "anthropic/claude-3.7-sonnet" to "Recommended • Nuanced clinical analysis",
                 )
 
-                val result = ArrayList<ModelPreset>()
-                result.add(
-                    ModelPreset(
-                        id = OpenRouterPresets.DEFAULT_MODEL,
-                        label = OpenRouterPresets.DEFAULT_MODEL,
-                        subtitle = curatedIds.first().second,
-                    ),
-                )
-                curatedIds.drop(1).forEach { (id, desc) ->
-                    if (availableIds.containsKey(id)) {
+                val seenIds = HashSet<String>()
+                val result = ArrayList<ModelPreset>(300)
+
+                curated.forEach { (id, desc) ->
+                    if (id == OpenRouterPresets.DEFAULT_MODEL || availableMap.containsKey(id)) {
+                        seenIds.add(id)
                         result.add(
                             ModelPreset(
                                 id = id,
@@ -421,6 +437,36 @@ class OpenRouterClient(
                         )
                     }
                 }
+
+                val extras = availableMap.values
+                    .asSequence()
+                    .filter { it.id !in seenIds }
+                    .sortedWith(
+                        compareByDescending<RemoteModelMeta> { it.isFree }
+                            .thenBy { it.id.lowercase() },
+                    )
+                    .take(280)
+
+                extras.forEach { meta ->
+                    val ctxLabel = when {
+                        meta.contextLength >= 1_000_000 -> "${meta.contextLength / 1_000_000}M ctx"
+                        meta.contextLength >= 1_000 -> "${meta.contextLength / 1_000}k ctx"
+                        else -> ""
+                    }
+                    val subtitleParts = listOfNotNull(
+                        meta.name.takeIf { !it.equals(meta.id, ignoreCase = true) },
+                        if (meta.isFree) "Free tier" else null,
+                        ctxLabel.takeIf { it.isNotBlank() },
+                    )
+                    result.add(
+                        ModelPreset(
+                            id = meta.id,
+                            label = meta.id,
+                            subtitle = subtitleParts.joinToString(" • ").ifBlank { "OpenRouter model" },
+                        ),
+                    )
+                }
+
                 if (result.size <= 1) OpenRouterPresets.presets else result
             }
         }

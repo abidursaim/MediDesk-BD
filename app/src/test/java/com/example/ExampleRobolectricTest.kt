@@ -2,14 +2,20 @@ package com.example
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.OfflineCatalogDatabase
 import com.example.data.local.SettingsStore
@@ -152,40 +158,125 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `AI options stay hidden until OpenRouter API key is added and lock again if removed`() {
+    fun `brand detail paginates alternatives filters sticky bar and redirects when alternative clicked`() {
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("big_btn_brand_search").assertIsDisplayed()
-        composeRule.onNodeWithTag("big_btn_generic_search").assertIsDisplayed()
+        composeRule.onNodeWithTag("big_btn_brand_search").performClick()
+        composeRule.onNodeWithTag("medicine_search_input").performTextInput("Monas")
+        composeRule.onNodeWithTag("medicine_search_submit_button").performClick()
 
-        // Ensure clean state without key
-        assertEquals(0, composeRule.onAllNodesWithTag("big_btn_ai_search").fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("big_btn_ai_chatbot").fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("mode_chip_ai").fetchSemanticsNodes().size)
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("variant_card_0").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("variant_card_0").performClick()
 
-        // Add API key in Settings -> AI options unlock
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("medicine_detail_dashboard").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        val initialHeading = composeRule.onNodeWithTag("detail_hero_brand_heading")
+            .fetchSemanticsNode()
+            .config
+            .getOrNull(SemanticsProperties.Text)
+            ?.joinToString("") { it.text }
+            .orEmpty()
+        assertTrue("Expected Monas in hero heading, got $initialHeading", initialHeading.contains("Monas", ignoreCase = true))
+
+        // Show More pagination should appear when > 10 alternatives exist
+        composeRule.onNodeWithTag("medicine_detail_dashboard")
+            .performScrollToNode(hasTestTag("show_more_alternatives_button"))
+        composeRule.onNodeWithTag("show_more_alternatives_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        // Scroll back to sticky filter bar & filter alternatives by Square Pharmaceuticals
+        composeRule.onNodeWithTag("medicine_detail_dashboard")
+            .performScrollToNode(hasTestTag("alternative_filter_input"))
+        composeRule.onNodeWithTag("alternative_filter_input").performTextInput("Square")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("alternative_filter_clear_button").performClick()
+        composeRule.waitForIdle()
+
+        // Clicking an alternative medicine redirects to that clicked brand's page
+        composeRule.onNodeWithTag("medicine_detail_dashboard")
+            .performScrollToNode(hasTestTag("alternative_item_1"))
+        composeRule.onNodeWithTag("alternative_item_1").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            val updated = composeRule.onAllNodesWithTag("detail_hero_brand_heading")
+                .fetchSemanticsNodes()
+                .firstOrNull()
+                ?.config
+                ?.getOrNull(SemanticsProperties.Text)
+                ?.joinToString("") { it.text }
+                .orEmpty()
+            updated.isNotBlank() && !updated.contains("Monas", ignoreCase = true)
+        }
+
+        // Pressing Back pops back to the previously viewed brand (Monas)
+        composeRule.activityRule.scenario.onActivity { activity ->
+            activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            val restored = composeRule.onAllNodesWithTag("detail_hero_brand_heading")
+                .fetchSemanticsNodes()
+                .firstOrNull()
+                ?.config
+                ?.getOrNull(SemanticsProperties.Text)
+                ?.joinToString("") { it.text }
+                .orEmpty()
+            restored.contains("Monas", ignoreCase = true)
+        }
+    }
+
+    @Test
+    fun `AI options stay visible but disabled until OpenRouter API key is added and support searchable models`() {
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("big_btn_brand_search").assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag("big_btn_generic_search").assertIsDisplayed().assertIsEnabled()
+
+        // AI options stay visible in a locked/disabled state without key
+        composeRule.onNodeWithTag("big_btn_ai_search", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithTag("big_btn_ai_chatbot", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithTag("mode_chip_ai", useUnmergedTree = true).assertIsDisplayed().assertIsNotEnabled()
+
+        // Settings model selector stays visible-disabled without key, unlocks & searches when key added
         composeRule.onNodeWithTag("settings_button").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_ai_locked_hint").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_model_search_input").performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+
         composeRule.onNodeWithTag("settings_api_key_input").performScrollTo().performTextInput("sk-or-v1-test-key")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_model_search_input").performScrollTo().assertIsEnabled().performTextInput("deepseek")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_model_list").performScrollTo()
+        composeRule.onNodeWithTag("model_preset_deepseek_deepseek-chat").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("settings_model_search_clear_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("settings_save_button").performClick()
 
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithTag("big_btn_ai_search", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            runCatching {
+                composeRule.onNodeWithTag("mode_chip_ai", useUnmergedTree = true).assertIsEnabled()
+                true
+            }.getOrDefault(false)
         }
-        composeRule.onNodeWithTag("big_btn_ai_search", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("big_btn_ai_chatbot", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("mode_chip_ai", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("big_btn_ai_search", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag("big_btn_ai_chatbot", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag("mode_chip_ai", useUnmergedTree = true).assertIsDisplayed().assertIsEnabled()
 
-        // Remove API key -> AI options hide again cleanly
+        // Remove API key -> AI options disable again cleanly while staying visible
         composeRule.onNodeWithTag("settings_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_api_key_input").performScrollTo().performTextClearance()
         composeRule.onNodeWithTag("settings_save_button").performClick()
 
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithTag("big_btn_ai_search", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+            runCatching {
+                composeRule.onNodeWithTag("mode_chip_ai", useUnmergedTree = true).assertIsNotEnabled()
+                true
+            }.getOrDefault(false)
         }
-        assertEquals(0, composeRule.onAllNodesWithTag("big_btn_ai_search", useUnmergedTree = true).fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("big_btn_ai_chatbot", useUnmergedTree = true).fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("mode_chip_ai", useUnmergedTree = true).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("big_btn_ai_search", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithTag("big_btn_ai_chatbot", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithTag("mode_chip_ai", useUnmergedTree = true).assertIsDisplayed().assertIsNotEnabled()
     }
 }

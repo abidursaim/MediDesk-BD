@@ -4,6 +4,20 @@ All notable changes to **MediDesk** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-20
+
+### Added
+- **Clickable Alternative Medicines Navigation**: Tapping any alternative brand inside a Brand Search detail sheet now redirects directly to that alternative medicine's detail page, with Back returning to the previously viewed brand.
+- **Sticky Alternative Filter & "Show More" Pagination**: Converted the medicine detail view to a sticky-header `LazyColumn` so the brand/company filter bar stays pinned while scrolling, displaying 10 alternatives initially with incremental **Show more**, **Show all**, and **Show less** controls.
+- **Searchable AI Model Selector**: Upgraded the OpenRouter model picker in Settings with live search by model name/provider/ID, **All / Recommended / Free** filter tabs, a curated 12-model preset list, extended live model sync, and custom model ID fallback.
+
+### Changed
+- **Visible-But-Disabled AI Options Before Key Setup**: **Search via AI**, **AI Chatbot**, the AI search chip, AI refresh actions, and Settings AI model/grounding controls now remain visible in a locked/disabled state until an OpenRouter API key is added.
+
+### Fixed
+- **AI Search Medicine List Wrapping**: Refactored guided medicine result cards into a vertical multi-line layout with `FlowRow` badges so medicine names, strengths, manufacturers, prices (`৳`), and role notes wrap cleanly without cramped horizontal squeezing.
+- **Keyboard White Layer Overlay**: Configured `adjustResize` and unified `WindowInsets` (`navigationBars.union(ime)`) while hiding the bottom disclaimer bar during active IME typing to prevent a white bar from covering the area above the soft keyboard.
+
 ## [1.4.0] - 2026-12-20
 
 ### Added

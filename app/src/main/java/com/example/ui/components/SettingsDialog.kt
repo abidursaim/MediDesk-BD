@@ -2,27 +2,37 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Translate
@@ -102,6 +112,8 @@ fun SettingsDialog(
     var selectedPreset by remember(initialSettings) { mutableStateOf(initialSettings.selectedModelPreset) }
     var useCustomModel by remember(initialSettings) { mutableStateOf(initialSettings.useCustomModel) }
     var customModelId by remember(initialSettings) { mutableStateOf(initialSettings.customModelId) }
+    var modelSearchQuery by remember { mutableStateOf("") }
+    var modelFilterTab by remember { mutableStateOf("all") } // "all" | "recommended" | "free"
     var webSearchEnabled by remember(initialSettings) { mutableStateOf(initialSettings.webSearchEnabled) }
     var themeMode by remember(initialSettings) { mutableStateOf(initialSettings.themeMode) }
     var language by remember(initialSettings) { mutableStateOf(initialSettings.language) }
@@ -117,6 +129,8 @@ fun SettingsDialog(
     var saveHistory by remember(initialSettings) { mutableStateOf(initialSettings.saveHistory) }
 
     var confirmClearCache by remember { mutableStateOf(false) }
+
+    val hasEnteredKey = apiKey.trim().isNotEmpty()
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -321,142 +335,381 @@ fun SettingsDialog(
                         )
                     }
 
-                    if (apiKey.trim().isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // Refined Searchable AI Model Selector (visible always; disabled until API key is entered)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = if (hasEnteredKey) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier.size(18.dp),
+                                )
                                 Text(
-                                    text = strings.settingsModelLabel,
+                                    text = "${strings.settingsModelLabel} (${modelPresets.size})",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
+                                    color = if (hasEnteredKey) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                                 )
-                                TextButton(
-                                    onClick = onUpdateAiNow,
-                                    enabled = !isUpdatingAi,
-                                    modifier = Modifier.testTag("settings_update_ai_now_button"),
+                            }
+                            TextButton(
+                                onClick = onUpdateAiNow,
+                                enabled = hasEnteredKey && !isUpdatingAi,
+                                modifier = Modifier.testTag("settings_update_ai_now_button"),
+                            ) {
+                                if (isUpdatingAi) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                }
+                                Text(strings.settingsUpdateAiNow)
+                            }
+                        }
+
+                        if (!hasEnteredKey) {
+                            Surface(
+                                color = semantic.cautionBg.copy(alpha = 0.7f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, semantic.cautionText.copy(alpha = 0.25f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_ai_locked_hint"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    if (isUpdatingAi) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(14.dp),
-                                            strokeWidth = 2.dp,
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                    }
-                                    Text(strings.settingsUpdateAiNow)
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = null,
+                                        tint = semantic.cautionText,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = strings.settingsAiLockedHint,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = semantic.cautionText,
+                                    )
                                 }
                             }
+                        }
 
-                            modelPresets.forEach { preset ->
-                                val isSelected = !useCustomModel && selectedPreset == preset.id
-                                Row(
+                        val activeModelLabel = if (useCustomModel && customModelId.isNotBlank()) {
+                            customModelId.trim()
+                        } else {
+                            selectedPreset
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (hasEnteredKey) 0.55f else 0.28f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = if (hasEnteredKey) 0.35f else 0.16f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = if (hasEnteredKey) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = activeModelLabel,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (hasEnteredKey) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = modelSearchQuery,
+                            onValueChange = { modelSearchQuery = it },
+                            enabled = hasEnteredKey,
+                            placeholder = {
+                                Text(
+                                    text = strings.settingsModelSearchPlaceholder,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            trailingIcon = {
+                                if (modelSearchQuery.isNotEmpty() && hasEnteredKey) {
+                                    IconButton(
+                                        onClick = { modelSearchQuery = "" },
+                                        modifier = Modifier.testTag("settings_model_search_clear_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Clear,
+                                            contentDescription = strings.actionClear,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_model_search_input"),
+                        )
+
+                        // Quick Filter Tabs: All / Recommended / Free
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(
+                                "all" to strings.settingsModelsAll,
+                                "recommended" to strings.settingsModelsRecommended,
+                                "free" to strings.settingsModelsFree,
+                            ).forEach { (tabId, tabLabel) ->
+                                val isTabSelected = modelFilterTab == tabId
+                                Surface(
+                                    onClick = { modelFilterTab = tabId },
+                                    enabled = hasEnteredKey,
+                                    color = when {
+                                        !hasEnteredKey -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                                        isTabSelected -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.testTag("model_filter_tab_$tabId"),
+                                ) {
+                                    Text(
+                                        text = tabLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = when {
+                                            !hasEnteredKey -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                            isTabSelected -> MaterialTheme.colorScheme.onPrimary
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        val qModel = modelSearchQuery.trim().lowercase()
+                        val filteredPresets = remember(modelPresets, modelFilterTab, qModel) {
+                            modelPresets.filter { preset ->
+                                val matchesTab = when (modelFilterTab) {
+                                    "recommended" -> preset.id == "openrouter/auto" ||
+                                        preset.subtitle.contains("Recommended", ignoreCase = true) ||
+                                        preset.subtitle.contains("Default", ignoreCase = true)
+                                    "free" -> preset.id.contains(":free", ignoreCase = true) ||
+                                        preset.subtitle.contains("free", ignoreCase = true)
+                                    else -> true
+                                }
+                                val matchesQuery = qModel.isEmpty() ||
+                                    preset.id.lowercase().contains(qModel) ||
+                                    preset.label.lowercase().contains(qModel) ||
+                                    preset.subtitle.lowercase().contains(qModel)
+                                matchesTab && matchesQuery
+                            }
+                        }
+
+                        Surface(
+                            color = MaterialTheme.colorScheme.background,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, semantic.cardBorder),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (filteredPresets.isEmpty()) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = strings.settingsModelsNoMatch,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    if (qModel.isNotEmpty()) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                useCustomModel = true
+                                                customModelId = modelSearchQuery.trim()
+                                            },
+                                            enabled = hasEnteredKey,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.testTag("model_use_typed_custom_button"),
+                                        ) {
+                                            Text(strings.settingsUseCustomTyped(modelSearchQuery.trim()))
+                                        }
+                                    }
+                                }
+                            } else {
+                                LazyColumn(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable {
-                                            useCustomModel = false
-                                            selectedPreset = preset.id
-                                        }
-                                        .padding(vertical = 3.dp)
-                                        .testTag("model_preset_${preset.id.replace('/', '_')}"),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                        .heightIn(min = 80.dp, max = 210.dp)
+                                        .testTag("settings_model_list"),
                                 ) {
-                                    RadioButton(
-                                        selected = isSelected,
-                                        onClick = {
-                                            useCustomModel = false
-                                            selectedPreset = preset.id
-                                        },
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = preset.label,
-                                            style = MaterialTheme.typography.labelLarge.copy(
-                                                fontFamily = JetBrainsMonoFamily,
-                                            ),
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                        Text(
-                                            text = preset.subtitle,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
+                                    items(
+                                        items = filteredPresets,
+                                        key = { it.id },
+                                    ) { preset ->
+                                        val isSelected = !useCustomModel && selectedPreset == preset.id
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable(enabled = hasEnteredKey) {
+                                                    useCustomModel = false
+                                                    selectedPreset = preset.id
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                                .testTag("model_preset_${preset.id.replace('/', '_').replace(':', '_')}"),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            RadioButton(
+                                                selected = isSelected,
+                                                enabled = hasEnteredKey,
+                                                onClick = {
+                                                    useCustomModel = false
+                                                    selectedPreset = preset.id
+                                                },
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = preset.label,
+                                                    style = MaterialTheme.typography.labelLarge.copy(
+                                                        fontFamily = JetBrainsMonoFamily,
+                                                    ),
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (hasEnteredKey) {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                                                    },
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = preset.subtitle,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = if (hasEnteredKey) {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                                    },
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        HorizontalDivider(color = semantic.subtleDivider)
                                     }
                                 }
                             }
+                        }
 
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = hasEnteredKey) { useCustomModel = !useCustomModel }
+                                .padding(vertical = 2.dp)
+                                .testTag("model_preset_custom"),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = useCustomModel,
+                                enabled = hasEnteredKey,
+                                onClick = { useCustomModel = true },
+                            )
+                            Text(
+                                text = strings.settingsCustomModelLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (hasEnteredKey) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                                },
+                            )
+                        }
+                        if (useCustomModel) {
+                            OutlinedTextField(
+                                value = customModelId,
+                                onValueChange = { customModelId = it },
+                                enabled = hasEnteredKey,
+                                placeholder = { Text("anthropic/claude-3.5-haiku") },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = JetBrainsMonoFamily,
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_custom_model_input"),
+                            )
+                        }
+
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (hasEnteredKey) 0.7f else 0.4f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { useCustomModel = true }
-                                    .padding(vertical = 3.dp)
-                                    .testTag("model_preset_custom"),
+                                    .clickable(enabled = hasEnteredKey) { webSearchEnabled = !webSearchEnabled }
+                                    .padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                RadioButton(
-                                    selected = useCustomModel,
-                                    onClick = { useCustomModel = true },
+                                Icon(
+                                    imageVector = Icons.Rounded.Public,
+                                    contentDescription = null,
+                                    tint = if (hasEnteredKey) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier.size(20.dp),
                                 )
-                                Text(
-                                    text = strings.settingsCustomModelLabel,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                            if (useCustomModel) {
-                                OutlinedTextField(
-                                    value = customModelId,
-                                    onValueChange = { customModelId = it },
-                                    placeholder = { Text("anthropic/claude-3.5-haiku") },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                        fontFamily = JetBrainsMonoFamily,
-                                    ),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("settings_custom_model_input"),
-                                )
-                            }
-
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { webSearchEnabled = !webSearchEnabled }
-                                        .padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Public,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(20.dp),
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = strings.settingsWebGrounding,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (hasEnteredKey) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
                                     )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = strings.settingsWebGrounding,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                        Text(
-                                            text = strings.settingsWebGroundingDesc,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    Switch(
-                                        checked = webSearchEnabled,
-                                        onCheckedChange = { webSearchEnabled = it },
-                                        modifier = Modifier.testTag("settings_web_grounding_switch"),
+                                    Text(
+                                        text = strings.settingsWebGroundingDesc,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (hasEnteredKey) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                                     )
                                 }
+                                Switch(
+                                    checked = webSearchEnabled,
+                                    enabled = hasEnteredKey,
+                                    onCheckedChange = { webSearchEnabled = it },
+                                    modifier = Modifier.testTag("settings_web_grounding_switch"),
+                                )
                             }
                         }
                     }
@@ -498,15 +751,14 @@ fun SettingsDialog(
                             testTag = "settings_auto_db_update_switch",
                         )
 
-                        if (apiKey.trim().isNotEmpty()) {
-                            SettingSwitchRow(
-                                title = strings.settingsAutoAiUpdate,
-                                subtitle = strings.settingsAutoAiUpdateDesc,
-                                checked = autoUpdateAiModels,
-                                onCheckedChange = { autoUpdateAiModels = it },
-                                testTag = "settings_auto_ai_update_switch",
-                            )
-                        }
+                        SettingSwitchRow(
+                            title = strings.settingsAutoAiUpdate,
+                            subtitle = strings.settingsAutoAiUpdateDesc,
+                            checked = autoUpdateAiModels,
+                            enabled = hasEnteredKey,
+                            onCheckedChange = { autoUpdateAiModels = it },
+                            testTag = "settings_auto_ai_update_switch",
+                        )
 
                         OutlinedTextField(
                             value = githubRepo,
@@ -830,11 +1082,12 @@ private fun SettingSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     testTag: String,
+    enabled: Boolean = true,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -844,18 +1097,19 @@ private fun SettingSwitchRow(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                 )
             }
         }
         Switch(
             checked = checked,
+            enabled = enabled,
             onCheckedChange = onCheckedChange,
             modifier = Modifier.testTag(testTag),
         )

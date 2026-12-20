@@ -30,7 +30,9 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LocalPharmacy
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Medication
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Public
@@ -335,7 +337,7 @@ fun SearchHeaderAndResults(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // Mode pills above search bar (AI pill appears ONLY after adding AI key)
+            // Mode pills above search bar (AI pill stays visible but disabled until OpenRouter API key is added)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -354,14 +356,14 @@ fun SearchHeaderAndResults(
                     onClick = { onSelectDashboardAction(SearchMode.GENERIC) },
                     testTag = "mode_chip_generic",
                 )
-                if (settings.hasApiKey) {
-                    ModeChip(
-                        label = strings.actionAiSearchTitle,
-                        selected = searchMode == SearchMode.AI_SEARCH,
-                        onClick = { onSelectDashboardAction(SearchMode.AI_SEARCH) },
-                        testTag = "mode_chip_ai",
-                    )
-                }
+                ModeChip(
+                    label = strings.actionAiSearchTitle,
+                    selected = searchMode == SearchMode.AI_SEARCH,
+                    enabled = settings.hasApiKey,
+                    locked = !settings.hasApiKey,
+                    onClick = { onSelectDashboardAction(SearchMode.AI_SEARCH) },
+                    testTag = "mode_chip_ai",
+                )
             }
 
             OutlinedTextField(
@@ -479,6 +481,7 @@ fun SearchHeaderAndResults(
                 onGenericSearch = { onSelectDashboardAction(SearchMode.GENERIC) },
                 onAiSearch = { onSelectDashboardAction(SearchMode.AI_SEARCH) },
                 onOpenChatbot = onOpenChatbot,
+                onOpenSettings = onOpenSettings,
             )
 
             if (showQuickAccessStrip && bookmarkedMedicines.isNotEmpty()) {
@@ -613,20 +616,19 @@ fun SearchHeaderAndResults(
                             }
                         }
 
-                        // AI Refresh only visible when AI API key has been configured!
-                        if (settings.hasApiKey) {
-                            TextButton(
-                                onClick = { onSubmitSearch(result.query, true) },
-                                modifier = Modifier.testTag("refresh_variants_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(strings.actionAiRefreshShort)
-                            }
+                        // AI Refresh visible cleanly, enabled only after OpenRouter API key is added
+                        TextButton(
+                            onClick = { onSubmitSearch(result.query, true) },
+                            enabled = settings.hasApiKey,
+                            modifier = Modifier.testTag("refresh_variants_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(strings.actionAiRefreshShort)
                         }
                     }
 
@@ -747,8 +749,10 @@ private fun DashboardBigActionGrid(
     onGenericSearch: () -> Unit,
     onAiSearch: () -> Unit,
     onOpenChatbot: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val strings = LocalStrings.current
+    val semantic = LocalMediDeskColors.current
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val twoColumns = maxWidth >= 340.dp
@@ -780,33 +784,33 @@ private fun DashboardBigActionGrid(
                     )
                 }
 
-                // AI options appear ONLY after adding OpenRouter AI!
-                if (hasAiEnabled) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        BigDashboardButton(
-                            title = strings.actionAiSearchTitle,
-                            subtitle = strings.actionAiSearchDesc,
-                            icon = Icons.Rounded.AutoAwesome,
-                            accentBg = MaterialTheme.colorScheme.primaryContainer,
-                            accentColor = MaterialTheme.colorScheme.primary,
-                            onClick = onAiSearch,
-                            testTag = "big_btn_ai_search",
-                            modifier = Modifier.weight(1f),
-                        )
-                        BigDashboardButton(
-                            title = strings.actionAiChatbotTitle,
-                            subtitle = strings.actionAiChatbotDesc,
-                            icon = Icons.Rounded.SmartToy,
-                            accentBg = MaterialTheme.colorScheme.secondaryContainer,
-                            accentColor = MaterialTheme.colorScheme.secondary,
-                            onClick = onOpenChatbot,
-                            testTag = "big_btn_ai_chatbot",
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                // AI options remain visible cleanly, disabled until OpenRouter API key is added
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    BigDashboardButton(
+                        title = strings.actionAiSearchTitle,
+                        subtitle = if (hasAiEnabled) strings.actionAiSearchDesc else strings.aiLockedNote,
+                        icon = Icons.Rounded.AutoAwesome,
+                        accentBg = MaterialTheme.colorScheme.primaryContainer,
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        enabled = hasAiEnabled,
+                        onClick = onAiSearch,
+                        testTag = "big_btn_ai_search",
+                        modifier = Modifier.weight(1f),
+                    )
+                    BigDashboardButton(
+                        title = strings.actionAiChatbotTitle,
+                        subtitle = if (hasAiEnabled) strings.actionAiChatbotDesc else strings.aiLockedNote,
+                        icon = Icons.Rounded.SmartToy,
+                        accentBg = MaterialTheme.colorScheme.secondaryContainer,
+                        accentColor = MaterialTheme.colorScheme.secondary,
+                        enabled = hasAiEnabled,
+                        onClick = onOpenChatbot,
+                        testTag = "big_btn_ai_chatbot",
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             } else {
                 BigDashboardButton(
@@ -827,25 +831,63 @@ private fun DashboardBigActionGrid(
                     onClick = onGenericSearch,
                     testTag = "big_btn_generic_search",
                 )
-                if (hasAiEnabled) {
-                    BigDashboardButton(
-                        title = strings.actionAiSearchTitle,
-                        subtitle = strings.actionAiSearchDesc,
-                        icon = Icons.Rounded.AutoAwesome,
-                        accentBg = MaterialTheme.colorScheme.primaryContainer,
-                        accentColor = MaterialTheme.colorScheme.primary,
-                        onClick = onAiSearch,
-                        testTag = "big_btn_ai_search",
-                    )
-                    BigDashboardButton(
-                        title = strings.actionAiChatbotTitle,
-                        subtitle = strings.actionAiChatbotDesc,
-                        icon = Icons.Rounded.SmartToy,
-                        accentBg = MaterialTheme.colorScheme.secondaryContainer,
-                        accentColor = MaterialTheme.colorScheme.secondary,
-                        onClick = onOpenChatbot,
-                        testTag = "big_btn_ai_chatbot",
-                    )
+                BigDashboardButton(
+                    title = strings.actionAiSearchTitle,
+                    subtitle = if (hasAiEnabled) strings.actionAiSearchDesc else strings.aiLockedNote,
+                    icon = Icons.Rounded.AutoAwesome,
+                    accentBg = MaterialTheme.colorScheme.primaryContainer,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    enabled = hasAiEnabled,
+                    onClick = onAiSearch,
+                    testTag = "big_btn_ai_search",
+                )
+                BigDashboardButton(
+                    title = strings.actionAiChatbotTitle,
+                    subtitle = if (hasAiEnabled) strings.actionAiChatbotDesc else strings.aiLockedNote,
+                    icon = Icons.Rounded.SmartToy,
+                    accentBg = MaterialTheme.colorScheme.secondaryContainer,
+                    accentColor = MaterialTheme.colorScheme.secondary,
+                    enabled = hasAiEnabled,
+                    onClick = onOpenChatbot,
+                    testTag = "big_btn_ai_chatbot",
+                )
+            }
+
+            if (!hasAiEnabled) {
+                Surface(
+                    onClick = onOpenSettings,
+                    color = semantic.cautionBg,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, semantic.cautionText.copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dashboard_unlock_ai_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Key,
+                            contentDescription = null,
+                            tint = semantic.cautionText,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = strings.aiLockedNote,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = semantic.cautionText,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = strings.actionSetupKey,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
         }
@@ -862,13 +904,28 @@ private fun BigDashboardButton(
     onClick: () -> Unit,
     testTag: String,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val semantic = LocalMediDeskColors.current
+    val resolvedSurface = if (enabled) {
+        MaterialTheme.colorScheme.surface
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f)
+    }
+    val resolvedAccentBg = if (enabled) accentBg else MaterialTheme.colorScheme.surfaceVariant
+    val resolvedAccentColor = if (enabled) accentColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+    val titleColor = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.48f)
+    val subtitleColor = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+
     Surface(
         onClick = onClick,
-        color = MaterialTheme.colorScheme.surface,
+        enabled = enabled,
+        color = resolvedSurface,
         shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, semantic.cardBorder),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (enabled) semantic.cardBorder else semantic.subtleDivider,
+        ),
         modifier = modifier
             .fillMaxWidth()
             .testTag(testTag),
@@ -877,33 +934,47 @@ private fun BigDashboardButton(
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(accentBg),
-                contentAlignment = Alignment.Center,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = accentColor,
-                    modifier = Modifier.size(26.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(resolvedAccentBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = resolvedAccentColor,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+                if (!enabled) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = titleColor,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = subtitleColor,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -918,23 +989,46 @@ private fun ModeChip(
     selected: Boolean,
     onClick: () -> Unit,
     testTag: String,
+    enabled: Boolean = true,
+    locked: Boolean = false,
 ) {
+    val bgColor = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        selected -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val fgColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.48f)
+        selected -> MaterialTheme.colorScheme.onPrimary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
     Surface(
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+        onClick = onClick,
+        enabled = enabled,
+        color = bgColor,
         shape = RoundedCornerShape(999.dp),
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .clickable(onClick = onClick)
             .testTag(testTag),
     ) {
-        Box(
+        Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            contentAlignment = Alignment.Center,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
+            if (locked) {
+                Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = null,
+                    tint = fgColor,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = fgColor,
                 maxLines = 1,
             )
         }

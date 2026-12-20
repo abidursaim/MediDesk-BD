@@ -4,9 +4,12 @@ import com.example.data.model.AiGuidedResponse
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
 import com.example.data.model.FontScaleMode
+import com.example.data.model.OpenRouterPresets
 import com.example.data.model.VariantSuggestion
 import com.example.data.remote.AppUpdaterClient
 import com.example.data.remote.OpenRouterClient
+import com.example.ui.i18n.BengaliStrings
+import com.example.ui.i18n.EnglishStrings
 import com.example.ui.i18n.MedicineBnLocalizer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -164,5 +167,25 @@ class MediDeskUnitTests {
         assertEquals("ট্যাবলেট", MedicineBnLocalizer.localizeDosageForm("Tablet", AppLanguage.BN))
         assertEquals("৳16.00/পিস", MedicineBnLocalizer.localizePrice("৳16.00/pc", AppLanguage.BN))
         assertEquals("Tablet", MedicineBnLocalizer.localizeDosageForm("Tablet", AppLanguage.EN))
+    }
+
+    @Test
+    fun `curated OpenRouter presets include diverse recommended and free models`() {
+        val ids = OpenRouterPresets.presets.map { it.id }
+        assertTrue(OpenRouterPresets.presets.size >= 10)
+        assertTrue(ids.contains("openrouter/auto"))
+        assertTrue(ids.contains("google/gemini-2.5-flash"))
+        assertTrue(ids.contains("deepseek/deepseek-chat"))
+        assertTrue(ids.any { it.contains(":free") })
+    }
+
+    @Test
+    fun `bilingual strings expose v1_5 pagination and model search copy`() {
+        val en = EnglishStrings
+        val bn = BengaliStrings
+        assertTrue(en.showMoreAlternatives(10).contains("10"))
+        assertTrue(bn.showMoreAlternatives(10).contains("১০") || bn.showMoreAlternatives(10).contains("10"))
+        assertTrue(en.settingsModelsFree.isNotBlank() && bn.settingsModelsFree.isNotBlank())
+        assertTrue(en.aiLockedNote.isNotBlank() && bn.aiLockedNote.isNotBlank())
     }
 }

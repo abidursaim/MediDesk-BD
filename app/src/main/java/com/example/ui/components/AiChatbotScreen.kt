@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -686,6 +688,7 @@ private fun MiniDoseBlock(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GuidedMedicineListSection(
     heading: String,
@@ -702,7 +705,7 @@ private fun GuidedMedicineListSection(
     val badgeBg = if (isIntense) semantic.cautionBg else MaterialTheme.colorScheme.primaryContainer
     val badgeIconTint = if (isIntense) semantic.cautionText else MaterialTheme.colorScheme.primary
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -723,89 +726,106 @@ private fun GuidedMedicineListSection(
         items.forEachIndexed { index, item ->
             val displayForm = MedicineBnLocalizer.localizeDosageForm(item.dosageForm, strings.language)
             val displayPrice = item.approxMrpBdt?.let { MedicineBnLocalizer.localizePrice(it, strings.language) }
+            val titleText = listOf(item.brandName, item.strength, displayForm)
+                .filter { it.isNotBlank() }
+                .joinToString(" · ")
+            val metaText = listOf(item.genericName, item.company)
+                .filter { it.isNotBlank() }
+                .joinToString(" · ")
+
             Surface(
                 color = cardBg,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, cardBorder),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag(if (isIntense) "guided_intense_medicine_$index" else "guided_medicine_$index")
                     .clickable { onOpenMedicine(item) },
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Surface(
-                        color = badgeBg,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.size(34.dp),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (isIntense) Icons.Rounded.WarningAmber else Icons.Rounded.Medication,
-                                contentDescription = null,
-                                tint = badgeIconTint,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = listOf(item.brandName, item.strength, displayForm)
-                                .filter { it.isNotBlank() }
-                                .joinToString(" • "),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        val meta = listOf(item.genericName, item.company)
-                            .filter { it.isNotBlank() }
-                            .joinToString(" • ")
-                        if (meta.isNotBlank()) {
-                            Text(
-                                text = meta,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        if (!item.roleNote.isNullOrBlank()) {
-                            Text(
-                                text = item.roleNote,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (isIntense) semantic.cautionText else MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                    if (showPrices && !displayPrice.isNullOrBlank()) {
                         Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                            shape = RoundedCornerShape(8.dp),
+                            color = badgeBg,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isIntense) Icons.Rounded.WarningAmber else Icons.Rounded.Medication,
+                                    contentDescription = null,
+                                    tint = badgeIconTint,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Text(
-                                text = displayPrice,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontFamily = JetBrainsMonoFamily,
+                                text = titleText,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
+                            if (metaText.isNotBlank()) {
+                                Text(
+                                    text = metaText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .padding(top = 6.dp)
+                                .size(18.dp),
+                        )
+                    }
+
+                    val hasPrice = showPrices && !displayPrice.isNullOrBlank()
+                    val hasRoleNote = !item.roleNote.isNullOrBlank()
+                    if (hasPrice || hasRoleNote) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (hasPrice) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                                    shape = RoundedCornerShape(8.dp),
+                                ) {
+                                    Text(
+                                        text = displayPrice!!,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                            if (hasRoleNote) {
+                                Text(
+                                    text = item.roleNote!!,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isIntense) semantic.cautionText else MaterialTheme.colorScheme.primary,
+                                )
+                            }
                         }
                     }
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
                 }
             }
         }
