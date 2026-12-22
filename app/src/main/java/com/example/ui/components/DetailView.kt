@@ -197,7 +197,7 @@ fun MedicineDetailView(
                     .fillMaxSize()
                     .testTag("medicine_detail_dashboard"),
             ) {
-                // 1. Minimal Forest Emerald Hero Header (Brand/Generic + Strength)
+                // 1. Logo Blue-Teal Hero Header (Brand/Generic + Strength)
                 item(key = "detail_hero") {
                     Box(
                         modifier = Modifier

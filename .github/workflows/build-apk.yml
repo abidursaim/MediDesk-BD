@@ -144,7 +144,7 @@ jobs:
             echo "can_sign=true" >> "$GITHUB_OUTPUT"
           else
             echo "can_sign=false" >> "$GITHUB_OUTPUT"
-            echo "Release signing secrets not configured; publishing versioned debug APK."
+            echo "Release signing secrets not configured; publishing versioned APK."
           fi
 
       - name: Build Signed Release APK
@@ -166,6 +166,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ steps.app_meta.outputs.version }}"
+          rm -rf release-apks
           mkdir -p release-apks
 
           DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 2 -type f -name "*.apk" | head -n 1 || true)
@@ -173,7 +174,7 @@ jobs:
             echo "ERROR: No debug APK found in app/build/outputs/apk/debug"
             exit 1
           fi
-          cp "$DEBUG_APK" "release-apks/MediDesk-v${VERSION}-debug.apk"
+          cp "$DEBUG_APK" "release-apks/MediDesk-v${VERSION}.apk"
 
           if [ "${{ steps.release_check.outputs.can_sign }}" = "true" ]; then
             RELEASE_APK=$(find app/build/outputs/apk/release -maxdepth 2 -type f -name "*.apk" | head -n 1 || true)

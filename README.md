@@ -57,7 +57,7 @@ This repository includes an automated workflow at [`.github/workflows/build-apk.
 ### Automatic Versioned Releases & Artifacts (No Secrets Required)
 1. Update `versionCode` and `versionName` in `app/build.gradle.kts` (currently `versionCode = 5`, `versionName = "1.5.0"`).
 2. Push to `main` / `master` or trigger **Actions → Build & Release MediDesk APK → Run workflow**.
-3. The workflow builds the APK, runs unit & Robolectric tests, renames outputs to **`MediDesk-v<version>-debug.apk`** (and **`MediDesk-v<version>-release.apk`** when release signing secrets are set) alongside `SHA256SUMS.txt`, uploads the workflow artifact, and publishes the versioned **`v<version>` GitHub Release**.
+3. The workflow builds the APK, runs unit & Robolectric tests, renames outputs to **`MediDesk-v<version>.apk`** (and **`MediDesk-v<version>-release.apk`** when release signing secrets are set) alongside `SHA256SUMS.txt`, uploads the workflow artifact, and publishes the versioned **`v<version>` GitHub Release**.
 4. Pull Requests build, test, and upload artifacts without modifying Releases.
 
 > **Note:** The CI workflow automatically generates a temporary `debug.keystore` if one is not present in the repo, because `debug.keystore` is gitignored.
