@@ -19,10 +19,11 @@ A fast, clean, responsive **Android pharmacy counter medicine lookup & generic a
   - **31,512 brands** with official **DGDA DAR** registration numbers
 - Includes a one-tap **Update DB** action directly on the starting **Dashboard** header as well as auto-sync settings.
 
-### 2. Clear Dashboard & Tailored Brand / Generic Lookup
-- **Big-Button Starting Dashboard:** Clean counter action buttons for **Brand Name Search** and **Generic Name Search**, plus visible **Search via AI** and **AI Chatbot** options that unlock as soon as an OpenRouter API key is added.
+### 2. Clear Dashboard & Tailored Brand / Generic / Company Lookup
+- **Big-Button Starting Dashboard:** Clean counter action buttons for **Brand Name Search**, **Generic Name Search**, and **Company Search**, plus visible **Search via AI** and **AI Chatbot** options that unlock as soon as an OpenRouter API key is added.
 - **Brand Search Display:** Shows **Brand Name** large first, followed by **Generic Name** directly beneath, then brief indications, adult/pediatric dosage, safety notes, and a sticky filterable **Alternative Brands** list with **"Show more"** pagination where clicking any alternative opens that brand's detail page.
 - **Generic Search Display:** Shows **Generic Name** large with **only the Medicine List** underneath for rapid generic-to-brand counter dispensing.
+- **Company Search & Catalog Browser:** Search across 512 active pharmaceutical manufacturers, view total medicine & generic counts, and browse a selected company's full catalog with live text filtering, dosage-form filter chips, **A–Z Brand / By Generic** sorting, and pagination.
 
 ### 3. Gated OpenRouter AI Integration (Client-Side BYOK)
 - No hardcoded API keys. Enter your own **OpenRouter API key** inside **Settings** (stored locally on-device via Android DataStore).
@@ -44,7 +45,7 @@ A fast, clean, responsive **Android pharmacy counter medicine lookup & generic a
 ### 5. Bilingual & Calm Counter UI
 - Full **English & Bengali (`বাংলা`)** interface with a one-tap top-bar toggle and Settings picker.
 - Built with **Kotlin**, **Jetpack Compose**, and **Material Design 3**.
-- Custom **Warm Porcelain & Deep Forest Emerald** light palette and calm charcoal dark mode with quick top-bar toggle and `System / Light / Dark` picker in Settings.
+- Custom **Cool White, Medical Blue & Teal** light palette and **Pure Black (`#000000`)** dark mode (matching the custom **MD** emblem) with quick top-bar toggle and `System / Light / Dark` picker in Settings.
 - Custom bundled Google Fonts: **Plus Jakarta Sans**, **Inter**, **JetBrains Mono**, and **Noto Sans Bengali**.
 - Edge-to-edge adaptive layout for Android phones, foldables, and tablets.
 
@@ -55,7 +56,7 @@ A fast, clean, responsive **Android pharmacy counter medicine lookup & generic a
 This repository includes an automated workflow at [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) modeled for versioned APK artifacts and GitHub Releases.
 
 ### Automatic Versioned Releases & Artifacts (No Secrets Required)
-1. Update `versionCode` and `versionName` in `app/build.gradle.kts` (currently `versionCode = 5`, `versionName = "1.5.0"`).
+1. Update `versionCode` and `versionName` in `app/build.gradle.kts` (currently `versionCode = 6`, `versionName = "1.6.0"`).
 2. Push to `main` / `master` or trigger **Actions → Build & Release MediDesk APK → Run workflow**.
 3. The workflow builds the APK, runs unit & Robolectric tests, renames outputs to **`MediDesk-v<version>.apk`** (and **`MediDesk-v<version>-release.apk`** when release signing secrets are set) alongside `SHA256SUMS.txt`, uploads the workflow artifact, and publishes the versioned **`v<version>` GitHub Release**.
 4. Pull Requests build, test, and upload artifacts without modifying Releases.
@@ -73,8 +74,8 @@ To generate a signed release APK on `v*` tag pushes, branch pushes, or manual ru
 
 Push a matching version tag to publish a versioned GitHub Release directly:
 ```bash
-git tag v1.5.0
-git push origin v1.5.0
+git tag v1.6.0
+git push origin v1.6.0
 ```
 
 ---
@@ -99,7 +100,7 @@ git push origin v1.5.0
    ```bash
    ./gradlew :app:assembleDebug
    ```
-4. Locate the output APK at `app/build/outputs/apk/debug/MediDesk-debug.apk`.
+4. Locate the output APK at `app/build/outputs/apk/debug/app-debug.apk`.
 
 ---
 
@@ -118,9 +119,9 @@ app/src/main/
 │   │   └── repository/            # Offline-first repository
 │   └── ui/
 │       ├── MediDeskApp.kt         # Adaptive root shell, sidebar, SAF backup launchers
-│       ├── components/            # CommonComponents, SearchSection, DetailView, AiChatbotScreen, AboutDeveloperSection, SettingsDialog
+│       ├── components/            # CommonComponents, SearchSection, CompanyBrowseSection, DetailView, AiChatbotScreen, AboutDeveloperSection, SettingsDialog
 │       ├── i18n/                  # English & Bengali strings + medicine localizer
-│       ├── theme/                 # Warm Porcelain & Emerald Material 3 palette & fonts
+│       ├── theme/                 # Medical Blue, Teal & Pure-Black Dark Material 3 palette & fonts
 │       └── viewmodel/             # MediDeskViewModel (StateFlow MVVM)
 └── res/                           # Adaptive icon, fonts, EN/BN strings & themes
 .github/

@@ -49,10 +49,10 @@ jobs:
           APP_VERSION=$(sed -nE 's/.*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)
           APP_CODE=$(sed -nE 's/.*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' app/build.gradle.kts | head -n 1)
           if [ -z "$APP_VERSION" ]; then
-            APP_VERSION="1.5.0"
+            APP_VERSION="1.6.0"
           fi
           if [ -z "$APP_CODE" ]; then
-            APP_CODE="5"
+            APP_CODE="6"
           fi
           TAG_VERSION="v${APP_VERSION#v}"
           echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
@@ -226,10 +226,11 @@ jobs:
 
             ### Highlights
             - Built-in offline medicine catalog (51,145+ brands, 2,688 generics, 526 companies) with one-tap **Update DB** button on the Dashboard
-            - Brand Search prioritizes large **Brand Name** then **Generic Name** with sticky alternative search, **"Show more"** pagination, and clickable alternative brands that redirect to their medicine page
+            - **Company Search & Catalog Browser**: Search pharmaceutical companies and browse their full medicine catalog with dosage-form filters, brand/generic sorting, and pagination
+            - Brand Search prioritizes large **Brand Name** then **Generic Name** with sticky alternative search, **"Show more"** pagination, and clickable alternative brands
             - Generic Search shows large **Generic Name** with **Medicine List** only
-            - Visible-but-disabled AI actions before adding an OpenRouter key, plus a refined searchable AI model selector with **All / Recommended / Free** tabs and clean multi-line AI medicine list wrapping
-            - Improved soft keyboard IME handling, price tags (`৳`) enabled by default with Settings toggle, **About & Developer** section, persistent one-time footer disclaimer dismissal, and English & Bengali (`বাংলা`) UI
+            - Custom **MD** brand logo, centered adaptive launcher icon, and matching Cool-White / Medical-Blue / Teal light & Pure-Black (`#000000`) dark palette
+            - Searchable OpenRouter AI model selector, price tags (`৳`) enabled by default, **About & Developer** section, persistent footer disclaimer dismissal, and English & Bengali (`বাংলা`) UI
           generate_release_notes: true
           make_latest: "true"
           prerelease: false
