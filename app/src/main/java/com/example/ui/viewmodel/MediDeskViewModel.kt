@@ -18,6 +18,7 @@ import com.example.data.model.AppSettings
 import com.example.data.model.AppUpdateInfo
 import com.example.data.model.CachedMedicineRecord
 import com.example.data.model.CachedVariantQueryResult
+import com.example.data.model.CompanySummary
 import com.example.data.model.LookupError
 import com.example.data.model.ModelPreset
 import com.example.data.model.OpenRouterPresets
@@ -104,6 +105,22 @@ data class MediDeskUiState(
     val isRefreshingDetail: Boolean = false,
     val alternativeFilter: String = "",
     val disclaimerDismissed: Boolean? = null,
+    val companyBrowse: CompanyBrowseUiState = CompanyBrowseUiState(),
+)
+
+data class CompanyBrowseUiState(
+    val isLoadingCompanies: Boolean = false,
+    val companies: List<CompanySummary> = emptyList(),
+    val visibleCompanyLimit: Int = 40,
+    val selectedCompany: CompanySummary? = null,
+    val medicineFilter: String = "",
+    val dosageForms: List<String> = emptyList(),
+    val selectedDosageForm: String? = null,
+    val sortByGeneric: Boolean = false,
+    val isLoadingMedicines: Boolean = false,
+    val isLoadingMoreMedicines: Boolean = false,
+    val totalMedicines: Int = 0,
+    val medicines: List<VariantSuggestion> = emptyList(),
 )
 
 class MediDeskViewModel(application: Application) : AndroidViewModel(application) {
@@ -135,6 +152,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     private val _settingsDialogVisible = MutableStateFlow(false)
     private val _isRefreshingDetail = MutableStateFlow(false)
     private val _alternativeFilter = MutableStateFlow("")
+    private val _companyBrowse = MutableStateFlow(CompanyBrowseUiState())
 
     private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 6)
     val toastEvents: SharedFlow<String> = _toastEvents.asSharedFlow()
@@ -234,11 +252,12 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         MetaSlice(settings, models, syncMeta, dlg, refreshing)
     }
 
-    private val uiWithDisclaimerMeta = combine(
+    private val uiWithExtraMeta = combine(
         metaSliceFlow,
         disclaimerDismissedState,
-    ) { meta, dismissed ->
-        meta to dismissed
+        _companyBrowse,
+    ) { meta, dismissed, companyBrowse ->
+        Triple(meta, dismissed, companyBrowse)
     }
 
     val uiState: StateFlow<MediDeskUiState> = combine(
@@ -246,8 +265,8 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         aiSliceFlow,
         updateSliceFlow,
         cacheSliceFlow,
-        uiWithDisclaimerMeta,
-    ) { search, ai, update, cache, (meta, disclaimerDismissed) ->
+        uiWithExtraMeta,
+    ) { search, ai, update, cache, (meta, disclaimerDismissed, companyBrowse) ->
         MediDeskUiState(
             searchQuery = search.query,
             searchMode = search.mode,
@@ -275,6 +294,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             isRefreshingDetail = meta.refreshingDetail,
             alternativeFilter = cache.altFilter,
             disclaimerDismissed = disclaimerDismissed,
+            companyBrowse = companyBrowse,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -284,6 +304,8 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
 
     private var debounceJob: Job? = null
     private var searchJob: Job? = null
+    private var companySearchJob: Job? = null
+    private var companyMedicineJob: Job? = null
     private var detailJob: Job? = null
     private var chatJob: Job? = null
     private var lastSelectedVariant: VariantSuggestion? = null
@@ -335,13 +357,31 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         }
         debounceJob?.cancel()
         searchJob?.cancel()
+        companySearchJob?.cancel()
+        companyMedicineJob?.cancel()
         _isChatbotOpen.value = false
         detailBackStack.clear()
         _detailState.value = DetailUiState.None
+        val previousMode = _searchMode.value
         _searchMode.value = mode
         _isSearchModeActive.value = true
         _variantState.value = VariantSearchUiState.Idle
         _aiSearchState.value = AiSearchUiState.Idle
+
+        if (mode == SearchMode.COMPANY) {
+            if (previousMode != SearchMode.COMPANY) {
+                _searchQuery.value = ""
+            }
+            _companyBrowse.value = CompanyBrowseUiState(isLoadingCompanies = true)
+            loadCompaniesInternal(_searchQuery.value)
+            _searchFocusSignal.update { it + 1 }
+            return
+        }
+
+        if (previousMode == SearchMode.COMPANY) {
+            _searchQuery.value = ""
+            _companyBrowse.value = CompanyBrowseUiState()
+        }
         _searchFocusSignal.update { it + 1 }
 
         val existing = _searchQuery.value.trim()
@@ -454,6 +494,15 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         searchJob?.cancel()
 
         val trimmed = newQuery.trim()
+        if (_searchMode.value == SearchMode.COMPANY) {
+            _isSearchModeActive.value = true
+            debounceJob = viewModelScope.launch {
+                delay(120L)
+                loadCompaniesInternal(trimmed)
+            }
+            return
+        }
+
         if (trimmed.isEmpty()) {
             _variantState.value = VariantSearchUiState.Idle
             _aiSearchState.value = AiSearchUiState.Idle
@@ -472,7 +521,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             val hits = when (_searchMode.value) {
                 SearchMode.BRAND -> catalogDb.searchByBrand(trimmed, limit = 80)
                 SearchMode.GENERIC -> catalogDb.searchByGeneric(trimmed, limit = 100)
-                SearchMode.AI_SEARCH -> emptyList()
+                SearchMode.COMPANY, SearchMode.AI_SEARCH -> emptyList()
             }
             if (hits.isNotEmpty()) {
                 _variantState.value = VariantSearchUiState.Success(
@@ -515,6 +564,16 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         if (queryOverride != null) {
             _searchQuery.value = query
         }
+
+        if (_searchMode.value == SearchMode.COMPANY) {
+            _isSearchModeActive.value = true
+            detailBackStack.clear()
+            _detailState.value = DetailUiState.None
+            _companyBrowse.update { it.copy(selectedCompany = null, visibleCompanyLimit = 40) }
+            loadCompaniesInternal(query)
+            return
+        }
+
         if (query.isEmpty()) return
 
         _isSearchModeActive.value = true
@@ -532,7 +591,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
                 val catalogHits = when (_searchMode.value) {
                     SearchMode.BRAND -> catalogDb.searchByBrand(query, limit = 80)
                     SearchMode.GENERIC -> catalogDb.searchByGeneric(query, limit = 100)
-                    SearchMode.AI_SEARCH -> emptyList()
+                    SearchMode.COMPANY, SearchMode.AI_SEARCH -> emptyList()
                 }
                 if (catalogHits.isNotEmpty()) {
                     _variantState.value = VariantSearchUiState.Success(
@@ -618,11 +677,194 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         _searchQuery.value = ""
         _variantState.value = VariantSearchUiState.Idle
         _aiSearchState.value = AiSearchUiState.Idle
+        if (_searchMode.value == SearchMode.COMPANY && _companyBrowse.value.selectedCompany == null) {
+            loadCompaniesInternal("")
+        }
     }
 
     fun returnToDashboardHome() {
-        clearSearch()
+        debounceJob?.cancel()
+        searchJob?.cancel()
+        companySearchJob?.cancel()
+        companyMedicineJob?.cancel()
+        _searchQuery.value = ""
+        _variantState.value = VariantSearchUiState.Idle
+        _aiSearchState.value = AiSearchUiState.Idle
+        _companyBrowse.value = CompanyBrowseUiState()
+        if (_searchMode.value == SearchMode.COMPANY) {
+            _searchMode.value = SearchMode.BRAND
+        }
         _isSearchModeActive.value = false
+    }
+
+    private fun loadCompaniesInternal(query: String) {
+        companySearchJob?.cancel()
+        companySearchJob = viewModelScope.launch {
+            _companyBrowse.update { it.copy(isLoadingCompanies = true) }
+            val results = catalogDb.searchCompanies(rawQuery = query, limit = 550)
+            _companyBrowse.update {
+                it.copy(
+                    isLoadingCompanies = false,
+                    companies = results,
+                    visibleCompanyLimit = 40,
+                )
+            }
+        }
+    }
+
+    fun showMoreCompanies() {
+        _companyBrowse.update { state ->
+            state.copy(visibleCompanyLimit = (state.visibleCompanyLimit + 40).coerceAtMost(state.companies.size))
+        }
+    }
+
+    fun showAllCompanies() {
+        _companyBrowse.update { state ->
+            state.copy(visibleCompanyLimit = state.companies.size)
+        }
+    }
+
+    fun selectCompany(company: CompanySummary) {
+        companyMedicineJob?.cancel()
+        debounceJob?.cancel()
+        _companyBrowse.update { state ->
+            state.copy(
+                selectedCompany = company,
+                medicineFilter = "",
+                dosageForms = emptyList(),
+                selectedDosageForm = null,
+                sortByGeneric = false,
+                isLoadingMedicines = true,
+                isLoadingMoreMedicines = false,
+                totalMedicines = company.brandCount,
+                medicines = emptyList(),
+            )
+        }
+        companyMedicineJob = viewModelScope.launch {
+            val forms = catalogDb.getCompanyDosageForms(company.companyId)
+            val (total, items) = catalogDb.browseCompanyMedicines(
+                companyId = company.companyId,
+                rawFilter = "",
+                dosageForm = null,
+                sortByGeneric = false,
+                limit = COMPANY_MEDICINES_PAGE_SIZE,
+                offset = 0,
+            )
+            _companyBrowse.update { state ->
+                if (state.selectedCompany?.companyId != company.companyId) {
+                    state
+                } else {
+                    state.copy(
+                        dosageForms = forms,
+                        isLoadingMedicines = false,
+                        totalMedicines = total,
+                        medicines = items,
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearSelectedCompany() {
+        companyMedicineJob?.cancel()
+        debounceJob?.cancel()
+        _companyBrowse.update {
+            it.copy(
+                selectedCompany = null,
+                medicineFilter = "",
+                dosageForms = emptyList(),
+                selectedDosageForm = null,
+                sortByGeneric = false,
+                isLoadingMedicines = false,
+                isLoadingMoreMedicines = false,
+                totalMedicines = 0,
+                medicines = emptyList(),
+            )
+        }
+        if (_companyBrowse.value.companies.isEmpty()) {
+            loadCompaniesInternal(_searchQuery.value)
+        }
+    }
+
+    fun onCompanyMedicineFilterChanged(filter: String) {
+        val company = _companyBrowse.value.selectedCompany ?: return
+        _companyBrowse.update { it.copy(medicineFilter = filter) }
+        debounceJob?.cancel()
+        debounceJob = viewModelScope.launch {
+            delay(150L)
+            reloadCompanyMedicines(company.companyId)
+        }
+    }
+
+    fun selectCompanyDosageForm(form: String?) {
+        val company = _companyBrowse.value.selectedCompany ?: return
+        val nextForm = if (_companyBrowse.value.selectedDosageForm == form) null else form
+        _companyBrowse.update { it.copy(selectedDosageForm = nextForm) }
+        reloadCompanyMedicines(company.companyId)
+    }
+
+    fun toggleCompanySortByGeneric() {
+        val company = _companyBrowse.value.selectedCompany ?: return
+        _companyBrowse.update { it.copy(sortByGeneric = !it.sortByGeneric) }
+        reloadCompanyMedicines(company.companyId)
+    }
+
+    private fun reloadCompanyMedicines(companyId: Int) {
+        companyMedicineJob?.cancel()
+        val snapshot = _companyBrowse.value
+        _companyBrowse.update { it.copy(isLoadingMedicines = true, isLoadingMoreMedicines = false) }
+        companyMedicineJob = viewModelScope.launch {
+            val (total, items) = catalogDb.browseCompanyMedicines(
+                companyId = companyId,
+                rawFilter = snapshot.medicineFilter,
+                dosageForm = snapshot.selectedDosageForm,
+                sortByGeneric = snapshot.sortByGeneric,
+                limit = COMPANY_MEDICINES_PAGE_SIZE,
+                offset = 0,
+            )
+            _companyBrowse.update { state ->
+                if (state.selectedCompany?.companyId != companyId) {
+                    state
+                } else {
+                    state.copy(
+                        isLoadingMedicines = false,
+                        totalMedicines = total,
+                        medicines = items,
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadMoreCompanyMedicines() {
+        val snapshot = _companyBrowse.value
+        val company = snapshot.selectedCompany ?: return
+        if (snapshot.isLoadingMedicines || snapshot.isLoadingMoreMedicines) return
+        if (snapshot.medicines.size >= snapshot.totalMedicines) return
+
+        _companyBrowse.update { it.copy(isLoadingMoreMedicines = true) }
+        companyMedicineJob?.cancel()
+        companyMedicineJob = viewModelScope.launch {
+            val (total, moreItems) = catalogDb.browseCompanyMedicines(
+                companyId = company.companyId,
+                rawFilter = snapshot.medicineFilter,
+                dosageForm = snapshot.selectedDosageForm,
+                sortByGeneric = snapshot.sortByGeneric,
+                limit = COMPANY_MEDICINES_PAGE_SIZE,
+                offset = snapshot.medicines.size,
+            )
+            _companyBrowse.update { state ->
+                if (state.selectedCompany?.companyId != company.companyId) {
+                    state
+                } else {
+                    state.copy(
+                        isLoadingMoreMedicines = false,
+                        totalMedicines = total,
+                        medicines = state.medicines + moreItems,
+                    )
+                }
+            }
+        }
     }
 
     fun openAlternativeBrand(alternative: AlternativeBrand) {
@@ -1061,6 +1303,10 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
 
     fun notifyMessage(message: String) {
         _toastEvents.tryEmit(message)
+    }
+
+    companion object {
+        private const val COMPANY_MEDICINES_PAGE_SIZE = 40
     }
 }
 

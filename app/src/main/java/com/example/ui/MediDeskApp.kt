@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.CachedMedicineRecord
+import com.example.data.model.SearchMode
 import com.example.data.model.ThemeMode
 import com.example.ui.components.AboutDeveloperDialog
 import com.example.ui.components.AiChatbotScreen
@@ -176,8 +177,12 @@ fun MediDeskApp(
         uiState.isChatbotOpen -> ActiveDestination.CHATBOT
         else -> ActiveDestination.DASHBOARD
     }
+    val hasSelectedCompany = destination == ActiveDestination.DASHBOARD &&
+        uiState.searchMode == SearchMode.COMPANY &&
+        uiState.companyBrowse.selectedCompany != null
     val hasActiveSubSearch = destination == ActiveDestination.DASHBOARD && (
-        uiState.searchQuery.isNotBlank() ||
+        uiState.searchMode == SearchMode.COMPANY ||
+            uiState.searchQuery.isNotBlank() ||
             uiState.variantState !is VariantSearchUiState.Idle ||
             uiState.aiSearchState !is AiSearchUiState.Idle
         )
@@ -186,6 +191,7 @@ fun MediDeskApp(
         when {
             destination == ActiveDestination.DETAIL -> viewModel.navigateBackFromDetail()
             destination == ActiveDestination.CHATBOT -> viewModel.closeChatbot()
+            hasSelectedCompany -> viewModel.clearSelectedCompany()
             hasActiveSubSearch -> viewModel.returnToDashboardHome()
         }
     }
@@ -223,6 +229,7 @@ fun MediDeskApp(
                             when {
                                 destination == ActiveDestination.DETAIL -> viewModel.navigateBackFromDetail()
                                 destination == ActiveDestination.CHATBOT -> viewModel.closeChatbot()
+                                hasSelectedCompany -> viewModel.clearSelectedCompany()
                                 else -> viewModel.returnToDashboardHome()
                             }
                         },
@@ -348,6 +355,7 @@ fun MediDeskApp(
                                                 searchFocusSignal = uiState.searchFocusSignal,
                                                 variantState = uiState.variantState,
                                                 aiSearchState = uiState.aiSearchState,
+                                                companyBrowseState = uiState.companyBrowse,
                                                 catalogStats = uiState.catalogStats,
                                                 recentMedicines = uiState.recentMedicines,
                                                 bookmarkedMedicines = uiState.bookmarkedMedicines,
@@ -361,6 +369,14 @@ fun MediDeskApp(
                                                 onSubmitSearch = { q, refresh -> viewModel.submitSearch(q, refresh) },
                                                 onClearSearch = { viewModel.clearSearch() },
                                                 onSelectVariant = { viewModel.selectVariant(it) },
+                                                onSelectCompany = { viewModel.selectCompany(it) },
+                                                onClearSelectedCompany = { viewModel.clearSelectedCompany() },
+                                                onCompanyMedicineFilterChange = { viewModel.onCompanyMedicineFilterChanged(it) },
+                                                onSelectCompanyDosageForm = { viewModel.selectCompanyDosageForm(it) },
+                                                onToggleCompanySortByGeneric = { viewModel.toggleCompanySortByGeneric() },
+                                                onShowMoreCompanies = { viewModel.showMoreCompanies() },
+                                                onShowAllCompanies = { viewModel.showAllCompanies() },
+                                                onLoadMoreCompanyMedicines = { viewModel.loadMoreCompanyMedicines() },
                                                 onOpenGuidedMedicine = { viewModel.openGuidedMedicineDetail(it) },
                                                 onOpenCachedRecord = { viewModel.openCachedRecord(it) },
                                                 onOpenSettings = { viewModel.openSettings() },

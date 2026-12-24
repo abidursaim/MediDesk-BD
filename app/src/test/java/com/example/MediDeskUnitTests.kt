@@ -187,5 +187,8 @@ class MediDeskUnitTests {
         assertTrue(bn.showMoreAlternatives(10).contains("১০") || bn.showMoreAlternatives(10).contains("10"))
         assertTrue(en.settingsModelsFree.isNotBlank() && bn.settingsModelsFree.isNotBlank())
         assertTrue(en.aiLockedNote.isNotBlank() && bn.aiLockedNote.isNotBlank())
+        assertTrue(en.actionCompanySearchTitle.isNotBlank() && bn.actionCompanySearchTitle.isNotBlank())
+        assertTrue(en.companyDirectoryTitle.isNotBlank() && bn.companyDirectoryTitle.isNotBlank())
+        assertTrue(en.companyShowingCountFormat(10, 50).contains("10"))
     }
 }

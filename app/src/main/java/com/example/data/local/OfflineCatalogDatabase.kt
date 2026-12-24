@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.core.content.edit
 import com.example.data.model.AlternativeBrand
 import com.example.data.model.CachedMedicineRecord
+import com.example.data.model.CompanySummary
 import com.example.data.model.DosageSection
 import com.example.data.model.MedicineDetailPayload
 import com.example.data.model.VariantSuggestion
@@ -36,6 +37,9 @@ class OfflineCatalogDatabase(private val context: Context) {
 
     @Volatile
     private var database: SQLiteDatabase? = null
+
+    @Volatile
+    private var cachedCompanies: List<CompanySummary>? = null
 
     suspend fun ensureReady(): SQLiteDatabase? = withContext(Dispatchers.IO) {
         database?.takeIf { it.isOpen }?.let { return@withContext it }
@@ -193,6 +197,161 @@ class OfflineCatalogDatabase(private val context: Context) {
             )
         }
 
+    suspend fun searchCompanies(
+        rawQuery: String = "",
+        limit: Int = 80,
+    ): List<CompanySummary> = withContext(Dispatchers.IO) {
+        val directory = getCompanyDirectory()
+        val q = rawQuery.trim().lowercase().replace(Regex("\\s+"), " ")
+        if (q.isEmpty()) {
+            return@withContext directory.take(limit)
+        }
+        directory
+            .asSequence()
+            .filter { it.name.lowercase().contains(q) }
+            .sortedWith(
+                compareBy<CompanySummary>(
+                    {
+                        val lower = it.name.lowercase()
+                        when {
+                            lower == q -> 0
+                            lower.startsWith(q) -> 1
+                            else -> 2
+                        }
+                    },
+                    { -it.brandCount },
+                    { it.name.lowercase() },
+                ),
+            )
+            .take(limit)
+            .toList()
+    }
+
+    suspend fun getCompanyDirectory(): List<CompanySummary> = withContext(Dispatchers.IO) {
+        cachedCompanies?.let { return@withContext it }
+        val db = ensureReady() ?: return@withContext emptyList()
+        val sql = """
+            SELECT c.id, c.name, COUNT(b.id) AS brand_cnt, COUNT(DISTINCT b.generic_id) AS gen_cnt
+            FROM companies c
+            LEFT JOIN brands b ON b.company_id = c.id
+            GROUP BY c.id
+            HAVING brand_cnt > 0
+            ORDER BY brand_cnt DESC, c.name ASC
+        """.trimIndent()
+        val out = ArrayList<CompanySummary>()
+        db.rawQuery(sql, null).use { cur ->
+            while (cur.moveToNext()) {
+                out.add(
+                    CompanySummary(
+                        companyId = cur.getInt(0),
+                        name = cur.getString(1).orEmpty(),
+                        brandCount = cur.getInt(2),
+                        genericCount = cur.getInt(3),
+                    ),
+                )
+            }
+        }
+        cachedCompanies = out
+        out
+    }
+
+    suspend fun getCompanyDosageForms(companyId: Int): List<String> = withContext(Dispatchers.IO) {
+        val db = ensureReady() ?: return@withContext emptyList()
+        val out = ArrayList<String>()
+        db.rawQuery(
+            """
+            SELECT b.form, COUNT(*) AS cnt
+            FROM brands b
+            WHERE b.company_id = ? AND b.form != ''
+            GROUP BY b.form
+            ORDER BY cnt DESC, b.form ASC
+            LIMIT 16
+            """.trimIndent(),
+            arrayOf(companyId.toString()),
+        ).use { cur ->
+            while (cur.moveToNext()) {
+                val form = cur.getString(0).orEmpty().trim()
+                if (form.isNotEmpty()) out.add(form)
+            }
+        }
+        out
+    }
+
+    suspend fun browseCompanyMedicines(
+        companyId: Int,
+        rawFilter: String = "",
+        dosageForm: String? = null,
+        sortByGeneric: Boolean = false,
+        limit: Int = 40,
+        offset: Int = 0,
+    ): Pair<Int, List<VariantSuggestion>> = withContext(Dispatchers.IO) {
+        val db = ensureReady() ?: return@withContext (0 to emptyList())
+        val whereClauses = ArrayList<String>()
+        val args = ArrayList<String>()
+
+        whereClauses.add("b.company_id = ?")
+        args.add(companyId.toString())
+
+        val form = dosageForm?.trim().orEmpty()
+        if (form.isNotEmpty()) {
+            whereClauses.add("b.form = ?")
+            args.add(form)
+        }
+
+        val q = rawFilter.trim().lowercase().replace(Regex("\\s+"), " ")
+        if (q.isNotEmpty()) {
+            val escapedQ = escapeLike(q)
+            val containsArg = "%$escapedQ%"
+            val strengthContainsArg = "%${escapeLike(q.replace(" ", ""))}%"
+            whereClauses.add(
+                "(b.brand_name_norm LIKE ? ESCAPE '\\' OR g.name_norm LIKE ? ESCAPE '\\' OR b.strength_norm LIKE ? ESCAPE '\\')",
+            )
+            args.add(containsArg)
+            args.add(containsArg)
+            args.add(strengthContainsArg)
+        }
+
+        val whereSql = whereClauses.joinToString(" AND ")
+        val totalCount = db.rawQuery(
+            """
+            SELECT COUNT(*)
+            FROM brands b
+            JOIN generics g ON b.generic_id = g.id
+            WHERE $whereSql
+            """.trimIndent(),
+            args.toTypedArray(),
+        ).use { cur ->
+            if (cur.moveToFirst()) cur.getInt(0) else 0
+        }
+
+        val orderBySql = if (sortByGeneric) {
+            "g.name_norm, b.brand_name_norm, b.strength_norm"
+        } else {
+            "CASE WHEN b.price != '' THEN 0 ELSE 1 END, b.brand_name_norm, b.strength_norm"
+        }
+
+        val queryArgs = ArrayList<String>(args)
+        queryArgs.add(limit.toString())
+        queryArgs.add(offset.toString())
+
+        val sql = """
+            SELECT b.id, b.brand_name, g.name, b.strength, b.form, c.name, b.price, b.dar, b.generic_id
+            FROM brands b
+            JOIN generics g ON b.generic_id = g.id
+            JOIN companies c ON b.company_id = c.id
+            WHERE $whereSql
+            ORDER BY $orderBySql
+            LIMIT ? OFFSET ?
+        """.trimIndent()
+
+        val items = executeVariantQuery(
+            db = db,
+            sql = sql,
+            args = queryArgs.toTypedArray(),
+        )
+        totalCount to items
+    }
+
     suspend fun installValidatedDatabase(downloadedTempFile: File): Boolean = withContext(Dispatchers.IO) {
         if (!downloadedTempFile.exists() || downloadedTempFile.length() < 1_000_000L) return@withContext false
 
@@ -225,6 +384,7 @@ class OfflineCatalogDatabase(private val context: Context) {
         mutex.withLock {
             database?.close()
             database = null
+            cachedCompanies = null
             val target = context.getDatabasePath(DB_NAME)
             target.parentFile?.mkdirs()
             val stagedFile = File(target.parentFile, "$DB_NAME.new")

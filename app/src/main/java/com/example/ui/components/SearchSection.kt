@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudDone
@@ -79,6 +80,7 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
 import com.example.data.model.AppUpdateInfo
 import com.example.data.model.CachedMedicineRecord
+import com.example.data.model.CompanySummary
 import com.example.data.model.SearchMode
 import com.example.data.model.VariantSuggestion
 import com.example.ui.i18n.LocalStrings
@@ -87,6 +89,7 @@ import com.example.ui.theme.BookmarkGold
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalMediDeskColors
 import com.example.ui.viewmodel.AiSearchUiState
+import com.example.ui.viewmodel.CompanyBrowseUiState
 import com.example.ui.viewmodel.VariantSearchUiState
 import java.text.NumberFormat
 import java.util.Locale
@@ -111,6 +114,17 @@ private val QUICK_GENERIC_EXAMPLES = listOf(
     "Metformin",
 )
 
+private val QUICK_COMPANY_EXAMPLES = listOf(
+    "Square",
+    "Beximco",
+    "Incepta",
+    "Renata",
+    "ACME",
+    "Opsonin",
+    "Aristopharma",
+    "Eskayef",
+)
+
 private val QUICK_AI_EXAMPLES_EN = listOf(
     "Fever & headache",
     "Acidity / GERD",
@@ -132,6 +146,7 @@ fun SearchHeaderAndResults(
     searchFocusSignal: Int,
     variantState: VariantSearchUiState,
     aiSearchState: AiSearchUiState,
+    companyBrowseState: CompanyBrowseUiState,
     catalogStats: CatalogStats,
     recentMedicines: List<CachedMedicineRecord>,
     bookmarkedMedicines: List<CachedMedicineRecord>,
@@ -145,6 +160,14 @@ fun SearchHeaderAndResults(
     onSubmitSearch: (String?, Boolean) -> Unit,
     onClearSearch: () -> Unit,
     onSelectVariant: (VariantSuggestion) -> Unit,
+    onSelectCompany: (CompanySummary) -> Unit,
+    onClearSelectedCompany: () -> Unit,
+    onCompanyMedicineFilterChange: (String) -> Unit,
+    onSelectCompanyDosageForm: (String?) -> Unit,
+    onToggleCompanySortByGeneric: () -> Unit,
+    onShowMoreCompanies: () -> Unit,
+    onShowAllCompanies: () -> Unit,
+    onLoadMoreCompanyMedicines: () -> Unit,
     onOpenGuidedMedicine: (AiGuidedMedicineItem) -> Unit,
     onOpenCachedRecord: (CachedMedicineRecord) -> Unit,
     onOpenSettings: () -> Unit,
@@ -172,7 +195,8 @@ fun SearchHeaderAndResults(
         }
     }
 
-    val isSearching = variantState !is VariantSearchUiState.Idle ||
+    val isSearching = searchMode == SearchMode.COMPANY ||
+        variantState !is VariantSearchUiState.Idle ||
         aiSearchState !is AiSearchUiState.Idle ||
         query.isNotBlank()
 
@@ -350,6 +374,7 @@ fun SearchHeaderAndResults(
         val activePlaceholder = when (searchMode) {
             SearchMode.BRAND -> strings.searchPlaceholderBrand
             SearchMode.GENERIC -> strings.searchPlaceholderGeneric
+            SearchMode.COMPANY -> strings.searchPlaceholderCompany
             SearchMode.AI_SEARCH -> strings.searchPlaceholderAi
         }
 
@@ -374,6 +399,12 @@ fun SearchHeaderAndResults(
                     testTag = "mode_chip_generic",
                 )
                 ModeChip(
+                    label = strings.actionCompanySearchTitle,
+                    selected = searchMode == SearchMode.COMPANY,
+                    onClick = { onSelectDashboardAction(SearchMode.COMPANY) },
+                    testTag = "mode_chip_company",
+                )
+                ModeChip(
                     label = strings.actionAiSearchTitle,
                     selected = searchMode == SearchMode.AI_SEARCH,
                     enabled = settings.hasApiKey,
@@ -383,113 +414,117 @@ fun SearchHeaderAndResults(
                 )
             }
 
-            OutlinedTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                placeholder = {
-                    Text(
-                        text = activePlaceholder,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = when (searchMode) {
-                            SearchMode.BRAND -> Icons.Rounded.Medication
-                            SearchMode.GENERIC -> Icons.Rounded.Science
-                            SearchMode.AI_SEARCH -> Icons.Rounded.AutoAwesome
-                        },
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                },
-                trailingIcon = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (query.isNotEmpty()) {
+            if (!(searchMode == SearchMode.COMPANY && companyBrowseState.selectedCompany != null)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    placeholder = {
+                        Text(
+                            text = activePlaceholder,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = when (searchMode) {
+                                SearchMode.BRAND -> Icons.Rounded.Medication
+                                SearchMode.GENERIC -> Icons.Rounded.Science
+                                SearchMode.COMPANY -> Icons.Rounded.Business
+                                SearchMode.AI_SEARCH -> Icons.Rounded.AutoAwesome
+                            },
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    trailingIcon = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (query.isNotEmpty()) {
+                                IconButton(
+                                    onClick = onClearSearch,
+                                    modifier = Modifier.testTag("search_clear_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Clear,
+                                        contentDescription = strings.actionClear,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                             IconButton(
-                                onClick = onClearSearch,
-                                modifier = Modifier.testTag("search_clear_button"),
+                                onClick = { onSubmitSearch(null, false) },
+                                enabled = query.trim().isNotEmpty(),
+                                modifier = Modifier.testTag("medicine_search_submit_button"),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Clear,
-                                    contentDescription = strings.actionClear,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = strings.actionSearch,
+                                    tint = if (query.trim().isNotEmpty()) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                    },
                                 )
                             }
                         }
-                        IconButton(
-                            onClick = { onSubmitSearch(null, false) },
-                            enabled = query.trim().isNotEmpty(),
-                            modifier = Modifier.testTag("medicine_search_submit_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = strings.actionSearch,
-                                tint = if (query.trim().isNotEmpty()) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                                },
-                            )
-                        }
-                    }
-                },
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge,
-                shape = RoundedCornerShape(16.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = semantic.cardBorder,
-                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                ),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSubmitSearch(null, false) }),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester)
-                    .testTag("medicine_search_input"),
-            )
+                    },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = semantic.cardBorder,
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                    ),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSubmitSearch(null, false) }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .testTag("medicine_search_input"),
+                )
 
-            // Mode-specific quick example chips
-            val examples = when (searchMode) {
-                SearchMode.BRAND -> QUICK_BRAND_EXAMPLES
-                SearchMode.GENERIC -> QUICK_GENERIC_EXAMPLES
-                SearchMode.AI_SEARCH -> if (strings.language == AppLanguage.BN) QUICK_AI_EXAMPLES_BN else QUICK_AI_EXAMPLES_EN
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                examples.forEach { sample ->
-                    val sanitizedTag = remember(sample) {
-                        sample.lowercase(Locale.ROOT)
-                            .replace(Regex("[^a-z0-9]+"), "_")
-                            .trim('_')
-                            .ifEmpty { sample.hashCode().toUInt().toString(16) }
-                    }
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, semantic.cardBorder),
-                        modifier = Modifier
-                            .clickable { onSubmitSearch(sample, false) }
-                            .testTag("quick_chip_$sanitizedTag"),
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
+                // Mode-specific quick example chips
+                val examples = when (searchMode) {
+                    SearchMode.BRAND -> QUICK_BRAND_EXAMPLES
+                    SearchMode.GENERIC -> QUICK_GENERIC_EXAMPLES
+                    SearchMode.COMPANY -> QUICK_COMPANY_EXAMPLES
+                    SearchMode.AI_SEARCH -> if (strings.language == AppLanguage.BN) QUICK_AI_EXAMPLES_BN else QUICK_AI_EXAMPLES_EN
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    examples.forEach { sample ->
+                        val sanitizedTag = remember(sample) {
+                            sample.lowercase(Locale.ROOT)
+                                .replace(Regex("[^a-z0-9]+"), "_")
+                                .trim('_')
+                                .ifEmpty { sample.hashCode().toUInt().toString(16) }
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, semantic.cardBorder),
+                            modifier = Modifier
+                                .clickable { onSubmitSearch(sample, false) }
+                                .testTag("quick_chip_$sanitizedTag"),
                         ) {
-                            Text(
-                                text = sample,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
+                            Box(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = sample,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                         }
                     }
                 }
@@ -499,9 +534,11 @@ fun SearchHeaderAndResults(
         // Dashboard Home (Big Action Buttons, NO medicine index directory!)
         if (!isSearching) {
             DashboardBigActionGrid(
+                companyCount = catalogStats.companyCount,
                 hasAiEnabled = settings.hasApiKey,
                 onBrandSearch = { onSelectDashboardAction(SearchMode.BRAND) },
                 onGenericSearch = { onSelectDashboardAction(SearchMode.GENERIC) },
+                onCompanySearch = { onSelectDashboardAction(SearchMode.COMPANY) },
                 onAiSearch = { onSelectDashboardAction(SearchMode.AI_SEARCH) },
                 onOpenChatbot = onOpenChatbot,
                 onOpenSettings = onOpenSettings,
@@ -525,6 +562,20 @@ fun SearchHeaderAndResults(
                     onItemClick = onOpenCachedRecord,
                 )
             }
+        } else if (searchMode == SearchMode.COMPANY) {
+            CompanySearchAndBrowseView(
+                state = companyBrowseState,
+                showPrices = settings.showPrices,
+                onSelectCompany = onSelectCompany,
+                onClearSelectedCompany = onClearSelectedCompany,
+                onMedicineFilterChange = onCompanyMedicineFilterChange,
+                onSelectDosageForm = onSelectCompanyDosageForm,
+                onToggleSortByGeneric = onToggleCompanySortByGeneric,
+                onShowMoreCompanies = onShowMoreCompanies,
+                onShowAllCompanies = onShowAllCompanies,
+                onLoadMoreMedicines = onLoadMoreCompanyMedicines,
+                onSelectVariant = onSelectVariant,
+            )
         } else if (searchMode == SearchMode.AI_SEARCH) {
             // AI Search Results (Disease: 1. Medicine List -> 2. Dosage; Brand/Generic: 1. Medicine List -> 2. Reasons -> 3. Dosage)
             when (aiSearchState) {
@@ -767,9 +818,11 @@ fun SearchHeaderAndResults(
 
 @Composable
 private fun DashboardBigActionGrid(
+    companyCount: Int,
     hasAiEnabled: Boolean,
     onBrandSearch: () -> Unit,
     onGenericSearch: () -> Unit,
+    onCompanySearch: () -> Unit,
     onAiSearch: () -> Unit,
     onOpenChatbot: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -806,6 +859,14 @@ private fun DashboardBigActionGrid(
                         modifier = Modifier.weight(1f),
                     )
                 }
+
+                // Wide Company Search & Catalog Browser Card
+                CompanyDashboardButton(
+                    title = strings.actionCompanySearchTitle,
+                    subtitle = strings.actionCompanySearchDesc(companyCount),
+                    onClick = onCompanySearch,
+                    testTag = "big_btn_company_search",
+                )
 
                 // AI options remain visible cleanly, disabled until OpenRouter API key is added
                 Row(
@@ -853,6 +914,12 @@ private fun DashboardBigActionGrid(
                     accentColor = MaterialTheme.colorScheme.secondary,
                     onClick = onGenericSearch,
                     testTag = "big_btn_generic_search",
+                )
+                CompanyDashboardButton(
+                    title = strings.actionCompanySearchTitle,
+                    subtitle = strings.actionCompanySearchDesc(companyCount),
+                    onClick = onCompanySearch,
+                    testTag = "big_btn_company_search",
                 )
                 BigDashboardButton(
                     title = strings.actionAiSearchTitle,
@@ -1057,12 +1124,80 @@ private fun ModeChip(
 }
 
 @Composable
-private fun VariantRow(
+private fun CompanyDashboardButton(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier,
+) {
+    val semantic = LocalMediDeskColors.current
+    Surface(
+        onClick = onClick,
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, semantic.cardBorder),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(testTag),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Business,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun VariantRow(
     variant: VariantSuggestion,
     sortByGeneric: Boolean,
     showPrices: Boolean,
     onClick: () -> Unit,
     index: Int,
+    testTagPrefix: String = "variant_card",
 ) {
     val strings = LocalStrings.current
     val localizedForm = MedicineBnLocalizer.localizeDosageForm(variant.dosageForm, strings.language)
@@ -1075,7 +1210,7 @@ private fun VariantRow(
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp)
-            .testTag("variant_card_$index"),
+            .testTag("${testTagPrefix}_$index"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {

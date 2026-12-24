@@ -279,4 +279,90 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("big_btn_ai_chatbot", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
         composeRule.onNodeWithTag("mode_chip_ai", useUnmergedTree = true).assertIsDisplayed().assertIsNotEnabled()
     }
+
+    @Test
+    fun `offline catalog searches companies and browses paginated company medicines`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = OfflineCatalogDatabase(context)
+
+        val companies = db.searchCompanies("Square", limit = 20)
+        assertTrue("Expected Square companies in catalog", companies.isNotEmpty())
+        val square = companies.first()
+        assertTrue("Expected Square Pharmaceuticals name, got ${square.name}", square.name.contains("Square", ignoreCase = true))
+        assertTrue("Expected positive brandCount", square.brandCount > 500)
+
+        val forms = db.getCompanyDosageForms(square.companyId)
+        assertTrue("Expected dosage forms for Square", forms.isNotEmpty())
+
+        val (total, page1) = db.browseCompanyMedicines(
+            companyId = square.companyId,
+            limit = 15,
+            offset = 0,
+        )
+        assertTrue("Expected > 500 total medicines, got $total", total > 500)
+        assertEquals(15, page1.size)
+
+        val (filteredTotal, filtered) = db.browseCompanyMedicines(
+            companyId = square.companyId,
+            rawFilter = "Seclo",
+            dosageForm = null,
+            sortByGeneric = false,
+            limit = 20,
+            offset = 0,
+        )
+        assertTrue("Expected Seclo under Square, got $filteredTotal", filteredTotal > 0)
+        assertTrue(filtered.any { it.brandName.contains("Seclo", ignoreCase = true) })
+    }
+
+    @Test
+    fun `company search button searches companies and browses their medicines into detail view`() {
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("big_btn_company_search").performScrollTo().assertIsDisplayed().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("company_card_0").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("medicine_search_input").performTextInput("Square")
+        composeRule.onNodeWithTag("medicine_search_submit_button").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("company_card_0").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("company_card_0").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("selected_company_heading").fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodesWithTag("company_medicine_card_0").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("selected_company_heading").assertIsDisplayed()
+
+        // Filter inside company medicines and open detail view
+        composeRule.onNodeWithTag("company_medicine_filter_input").performTextInput("Seclo")
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("company_medicine_card_0").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("company_medicine_card_0").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("medicine_detail_dashboard").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("detail_hero_brand_heading").assertIsDisplayed()
+
+        // Back pops Detail -> Selected Company -> Company Directory -> Dashboard
+        composeRule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("selected_company_heading").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("company_card_0").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("big_btn_company_search").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
 }

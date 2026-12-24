@@ -4,10 +4,6 @@ plugins {
   alias(libs.plugins.google.devtools.ksp)
 }
 
-base {
-  archivesName.set("MediDesk")
-}
-
 android {
   namespace = "com.example"
   compileSdk { version = release(37) { minorApiLevel = 0 } }

@@ -148,9 +148,17 @@ data class CachedVariantQueryResult(
     val loadedFromCache: Boolean,
 )
 
+data class CompanySummary(
+    val companyId: Int,
+    val name: String,
+    val brandCount: Int,
+    val genericCount: Int,
+)
+
 enum class SearchMode {
     BRAND,
     GENERIC,
+    COMPANY,
     AI_SEARCH,
 }
 
