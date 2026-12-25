@@ -107,7 +107,9 @@ class MediDeskRepository(
         isInstalledDebuggable: Boolean = false,
     ): AppUpdateCheckResult {
         val res = appUpdaterClient.checkLatestRelease(githubRepo, isInstalledDebuggable)
-        settingsStore.markAppUpdateChecked()
+        if (res is AppUpdateCheckResult.Success) {
+            settingsStore.markAppUpdateChecked()
+        }
         return res
     }
 
