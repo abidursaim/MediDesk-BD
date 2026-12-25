@@ -68,7 +68,7 @@ android {
 }
 
 ksp {
-  arg(RoomSchemaArgProvider(file("schemas")))
+  arg(RoomSchemaArgProvider(file("schemas").apply { mkdirs() }))
 }
 
 // Some unused dependencies are commented out below instead of being removed.

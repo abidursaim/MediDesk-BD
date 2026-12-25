@@ -23,7 +23,7 @@ A fast, clean, responsive **Android pharmacy counter medicine lookup & generic a
 - **Big-Button Starting Dashboard:** Clean counter action buttons for **Brand Name Search**, **Generic Name Search**, and **Company Search**, plus visible **Search via AI** and **AI Chatbot** options that unlock as soon as an OpenRouter API key is added.
 - **Brand Search Display:** Shows **Brand Name** large first, followed by **Generic Name** directly beneath, then brief indications, adult/pediatric dosage, safety notes, and a sticky filterable **Alternative Brands** list with **"Show more"** pagination where clicking any alternative opens that brand's detail page.
 - **Generic Search Display:** Shows **Generic Name** large with **only the Medicine List** underneath for rapid generic-to-brand counter dispensing.
-- **Company Search & Catalog Browser:** Search across 512 active pharmaceutical manufacturers, view total medicine & generic counts, and browse a selected company's full catalog with live text filtering, dosage-form filter chips, **A–Z Brand / By Generic** sorting, and pagination.
+- **Company Search & Catalog Browser:** Search across 512 active pharmaceutical manufacturers (from 526 registered companies), view total medicine & generic counts, and browse a selected company's full catalog with live text filtering, dosage-form filter chips, **A–Z Brand / By Generic** sorting, and pagination.
 
 ### 3. Gated OpenRouter AI Integration (Client-Side BYOK)
 - No hardcoded API keys. Enter your own **OpenRouter API key** inside **Settings** (stored locally on-device via Android DataStore).
@@ -61,7 +61,7 @@ This repository includes an automated workflow at [`.github/workflows/build-apk.
 3. The workflow builds the APK, runs unit & Robolectric tests, renames outputs to **`MediDesk-v<version>.apk`** (and **`MediDesk-v<version>-release.apk`** when release signing secrets are set) alongside `SHA256SUMS.txt`, uploads the workflow artifact, and publishes the versioned **`v<version>` GitHub Release**.
 4. Pull Requests build, test, and upload artifacts without modifying Releases.
 
-> **Note:** The CI workflow automatically generates a temporary `debug.keystore` if one is not present in the repo, because `debug.keystore` is gitignored.
+> **Note:** The repository includes `debug.keystore.base64` so CI signs debug APKs with the same persistent certificate across builds (preventing package-conflict errors during updates). If `debug.keystore.base64` is absent, the workflow falls back to generating a temporary keystore.
 
 ### Signed Release APK & Tag Releases (Optional)
 To generate a signed release APK on `v*` tag pushes, branch pushes, or manual runs, add these repository secrets under **Settings → Secrets and variables → Actions**:
