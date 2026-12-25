@@ -21,6 +21,8 @@ import com.example.data.local.OfflineCatalogDatabase
 import com.example.data.local.SettingsStore
 import com.example.data.model.AppLanguage
 import com.example.ui.util.MedicinePriceFormatter
+import com.example.ui.viewmodel.MediDeskViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -28,6 +30,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -36,8 +41,20 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36], qualifiers = "w411dp-h915dp")
 class ExampleRobolectricTest {
 
+    private val composeRule = createAndroidComposeRule<MainActivity>()
+
+    private val testEnvironmentRule = object : TestWatcher() {
+        override fun starting(description: Description) {
+            MediDeskViewModel.disableBackgroundNetworkSyncForTests = true
+        }
+
+        override fun finished(description: Description) {
+            MediDeskViewModel.disableBackgroundNetworkSyncForTests = false
+        }
+    }
+
     @get:Rule
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val ruleChain: RuleChain = RuleChain.outerRule(testEnvironmentRule).around(composeRule)
 
     @Test
     fun `read string from context and verify app renamed to MediDesk`() {
@@ -73,14 +90,10 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("disclaimer_footer").fetchSemanticsNodes().size)
         val freshStore = SettingsStore(composeRule.activity.applicationContext)
-        var persisted = false
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            persisted = runBlocking {
-                withTimeoutOrNull(250) {
-                    freshStore.disclaimerDismissedFlow.first { it }
-                } == true
-            }
-            persisted
+        val persisted = runBlocking(Dispatchers.IO) {
+            withTimeoutOrNull(5_000) {
+                freshStore.disclaimerDismissedFlow.first { it }
+            } == true
         }
         assertTrue("Expected disclaimer_dismissed to persist as true", persisted)
 
@@ -239,6 +252,8 @@ class ExampleRobolectricTest {
 
         // Clicking an alternative medicine redirects to that clicked brand's page
         composeRule.onNodeWithTag("medicine_detail_dashboard")
+            .performScrollToNode(hasTestTag("detail_hero_brand_heading"))
+        composeRule.onNodeWithTag("medicine_detail_dashboard")
             .performScrollToNode(hasTestTag("alternative_item_1"))
         composeRule.onNodeWithTag("alternative_item_1").performClick()
 
@@ -371,7 +386,9 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("medicine_search_submit_button").performScrollTo().performClick()
 
         composeRule.waitUntil(timeoutMillis = 10_000) {
-            composeRule.onAllNodesWithTag("company_card_0").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText("Square", substring = true, ignoreCase = true)
+                .fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodesWithTag("company_card_0").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("company_card_0").performScrollTo().performClick()
 

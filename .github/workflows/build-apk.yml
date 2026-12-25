@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       build_release:
-        description: "Build signed release APK (requires RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD secrets)"
+        description: "Also build release-keystore APK (requires RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD secrets)"
         required: false
         default: false
         type: boolean
@@ -32,8 +32,8 @@ permissions:
   contents: write
 
 jobs:
-  build-apk:
-    name: Build Versioned APK & Release to GitHub
+  build-and-release:
+    name: Test, Build Versioned APK & Publish Release
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -46,19 +46,18 @@ jobs:
         id: app_meta
         shell: bash
         run: |
+          set -euo pipefail
           APP_VERSION=$(sed -nE 's/.*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)
           APP_CODE=$(sed -nE 's/.*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' app/build.gradle.kts | head -n 1)
-          if [ -z "$APP_VERSION" ]; then
-            APP_VERSION="1.6.0"
-          fi
-          if [ -z "$APP_CODE" ]; then
-            APP_CODE="6"
+          if [ -z "$APP_VERSION" ] || [ -z "$APP_CODE" ]; then
+            echo "::error::Failed to parse versionName or versionCode from app/build.gradle.kts"
+            exit 1
           fi
           TAG_VERSION="v${APP_VERSION#v}"
           echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
           echo "version_code=$APP_CODE" >> "$GITHUB_OUTPUT"
           echo "tag_name=$TAG_VERSION" >> "$GITHUB_OUTPUT"
-          echo "Building MediDesk v${APP_VERSION} (versionCode ${APP_CODE}) -> Release tag ${TAG_VERSION}"
+          echo "MediDesk v${APP_VERSION} (versionCode ${APP_CODE}) -> Release tag ${TAG_VERSION}"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -78,15 +77,8 @@ jobs:
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
           yes | sdkmanager --channel=3 --licenses > /dev/null 2>&1 || true
 
-      - name: Set up Gradle (with wrapper)
-        if: hashFiles('gradle/wrapper/gradle-wrapper.jar') != ''
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-
-      - name: Set up Gradle (fallback without wrapper JAR)
-        if: hashFiles('gradle/wrapper/gradle-wrapper.jar') == ''
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "9.3.1"
 
       - name: Cache Robolectric Android SDK artifacts
         uses: actions/cache@v4
@@ -97,51 +89,66 @@ jobs:
             ${{ runner.os }}-robolectric-m2-
 
       - name: Prepare .env file
+        shell: bash
         run: |
           if [ ! -f ".env" ] && [ -f ".env.example" ]; then
             cp .env.example .env
           fi
 
-      - name: Restore or generate debug.keystore
+      - name: Restore persistent signing keystore
         shell: bash
         run: |
+          set -euo pipefail
           if [ ! -f "debug.keystore" ] && [ -s "debug.keystore.base64" ]; then
-            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore || rm -f debug.keystore
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
           fi
           if [ ! -s "debug.keystore" ]; then
-            echo "::warning::debug.keystore and debug.keystore.base64 are missing! Generating a fresh random keystore — APKs signed with this key will CONFLICT when installed over previous MediDesk installs."
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          else
-            echo "Using persistent debug.keystore for update-compatible signing."
-            keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA256:" || true
+            echo "::error::Persistent debug.keystore / debug.keystore.base64 is missing. Refusing to generate a random key that would break upgrade compatibility."
+            exit 1
           fi
-
-      - name: Grant gradlew permissions & build Debug APK
-        run: |
-          if [ -f "./gradlew" ] && [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
-            chmod +x ./gradlew
-            ./gradlew assembleDebug --stacktrace
-          else
-            gradle assembleDebug --stacktrace
-          fi
+          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "Alias name:|SHA256:"
 
       - name: Run Unit & Robolectric Tests
+        shell: bash
         run: |
-          if [ -f "./gradlew" ] && [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
-            ./gradlew testDebugUnitTest --stacktrace
-          else
-            gradle testDebugUnitTest --stacktrace
-          fi
+          chmod +x ./gradlew
+          ./gradlew testDebugUnitTest --stacktrace
 
-      - name: Check release signing secrets
+      - name: Print failed test details
+        if: failure()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          files = sorted(glob.glob("app/build/test-results/testDebugUnitTest/*.xml"))
+          if not files:
+              print("No JUnit XML test results found.")
+          for path in files:
+              root = ET.parse(path).getroot()
+              for tc in root.findall("testcase"):
+                  fail = tc.find("failure")
+                  err = tc.find("error")
+                  node = fail if fail is not None else err
+                  if node is not None:
+                      print(f"=== FAILED: {tc.attrib.get('classname')}.{tc.attrib.get('name')} ===")
+                      print(node.attrib.get("message", ""))
+                      print((node.text or "").strip())
+          PY
+
+      - name: Upload test report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-debug-unit-test
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Build update-compatible APK
+        shell: bash
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Check optional release signing secrets
         id: release_check
         if: >-
           startsWith(github.ref, 'refs/tags/v') ||
@@ -151,29 +158,26 @@ jobs:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        shell: bash
         run: |
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "can_sign=true" >> "$GITHUB_OUTPUT"
           else
             echo "can_sign=false" >> "$GITHUB_OUTPUT"
-            echo "Release signing secrets not configured; publishing versioned APK."
           fi
 
-      - name: Build Signed Release APK
+      - name: Build optional release-keystore APK
         if: steps.release_check.outputs.can_sign == 'true'
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        shell: bash
         run: |
           printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > my-upload-key.jks
-          if [ -f "./gradlew" ] && [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
-            ./gradlew assembleRelease --stacktrace
-          else
-            gradle assembleRelease --stacktrace
-          fi
+          ./gradlew assembleRelease --stacktrace
 
-      - name: Package versioned APKs & checksums
+      - name: Package versioned APK (without 'debug') & checksums
         shell: bash
         run: |
           set -euo pipefail
@@ -181,12 +185,18 @@ jobs:
           rm -rf release-apks
           mkdir -p release-apks
 
-          DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 2 -type f -name "*.apk" | head -n 1 || true)
-          if [ -z "$DEBUG_APK" ]; then
-            echo "ERROR: No debug APK found in app/build/outputs/apk/debug"
+          PRIMARY_APK=$(find app/build/outputs/apk/debug -maxdepth 2 -type f -name "*.apk" | head -n 1 || true)
+          if [ -z "$PRIMARY_APK" ]; then
+            echo "::error::No built APK found in app/build/outputs/apk/debug"
             exit 1
           fi
-          cp "$DEBUG_APK" "release-apks/MediDesk-v${VERSION}.apk"
+
+          VERSIONED_NAME="MediDesk-v${VERSION}.apk"
+          if echo "$VERSIONED_NAME" | grep -qi "debug"; then
+            echo "::error::Versioned APK filename must not contain 'debug': $VERSIONED_NAME"
+            exit 1
+          fi
+          cp "$PRIMARY_APK" "release-apks/${VERSIONED_NAME}"
 
           if [ "${{ steps.release_check.outputs.can_sign }}" = "true" ]; then
             RELEASE_APK=$(find app/build/outputs/apk/release -maxdepth 2 -type f -name "*.apk" ! -name "*-unsigned.apk" | head -n 1 || true)
@@ -196,43 +206,52 @@ jobs:
           fi
 
           (cd release-apks && sha256sum *.apk > SHA256SUMS.txt)
+
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           APKSIGNER=""
           if [ -n "$SDK_ROOT" ] && [ -d "$SDK_ROOT/build-tools" ]; then
             APKSIGNER=$(find "$SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
           fi
+
           : > release-apks/CERT-FINGERPRINTS.txt
           for apk in release-apks/*.apk; do
             echo "=== $(basename "$apk") ===" >> release-apks/CERT-FINGERPRINTS.txt
             if [ -n "$APKSIGNER" ]; then
-              "$APKSIGNER" verify --print-certs "$apk" 2>&1 | grep -E "SHA-256 digest|certificate DN" >> release-apks/CERT-FINGERPRINTS.txt || true
+              "$APKSIGNER" verify --print-certs "$apk" > /tmp/apksigner_out.txt 2>&1
+              grep -E "SHA-256 digest|certificate DN" /tmp/apksigner_out.txt >> release-apks/CERT-FINGERPRINTS.txt || true
+              rm -f /tmp/apksigner_out.txt
             else
-              keytool -printcert -jarfile "$apk" 2>&1 | grep -E "Owner:|SHA256:" >> release-apks/CERT-FINGERPRINTS.txt || true
+              keytool -printcert -jarfile "$apk" > /tmp/apksigner_out.txt 2>&1
+              grep -E "Owner:|SHA256:" /tmp/apksigner_out.txt >> release-apks/CERT-FINGERPRINTS.txt || true
+              rm -f /tmp/apksigner_out.txt
             fi
           done
+
           ls -lh release-apks/
           cat release-apks/SHA256SUMS.txt
           cat release-apks/CERT-FINGERPRINTS.txt
 
+      - name: Clean up temporary release keystore
+        if: always()
+        shell: bash
+        run: rm -f my-upload-key.jks
+
       - name: Upload Versioned APK Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: MediDesk-v${{ steps.app_meta.outputs.version }}-APKs
+          name: MediDesk-v${{ steps.app_meta.outputs.version }}
           path: release-apks/*
           if-no-files-found: error
           retention-days: 90
 
-      - name: Clean up temporary keystore
-        if: always()
-        run: rm -f my-upload-key.jks
-
-      - name: Publish Versioned GitHub Release (pushed v* tag)
+      - name: Publish Versioned GitHub Release (tagged build)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           name: MediDesk ${{ github.ref_name }}
           generate_release_notes: true
           make_latest: "true"
+          prerelease: false
           overwrite_files: true
           files: release-apks/*
         env:
@@ -249,17 +268,12 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: MediDesk ${{ steps.app_meta.outputs.tag_name }}
           body: |
-            Automated versioned APK build for **MediDesk ${{ steps.app_meta.outputs.tag_name }}** (`versionCode ${{ steps.app_meta.outputs.version_code }}`) from commit `${{ github.sha }}` (`${{ github.ref_name }}`).
+            Versioned APK release for **MediDesk ${{ steps.app_meta.outputs.tag_name }}** (`versionCode ${{ steps.app_meta.outputs.version_code }}`).
 
             ### Highlights
-            - Built-in offline medicine catalog (51,145+ brands, 2,688 generics, 526 companies) with one-tap **Update DB** button on the Dashboard
-            - **Per Sheet / Pata Pricing**: Displays pack size and calculated per-strip/sheet price alongside unit MRP across search rows, detail hero cards, and alternatives
-            - **In-App APK Downloader & Installer**: Downloads updates inside the app with progress tracking, SHA-256 verification, install permission prompt, and signing-conflict handling
-            - **Company Search & Catalog Browser**: Search pharmaceutical companies and browse their full medicine catalog with dosage-form filters, brand/generic sorting, and pagination
-            - Brand Search prioritizes large **Brand Name** then **Generic Name** with sticky alternative search, **"Show more"** pagination, and clickable alternative brands
-            - Generic Search shows large **Generic Name** with **Medicine List** only
-            - Botanical apothecary logo, seamless `#12362F` adaptive launcher icon, and matching Deep Pine / Mint / Coral / Saffron / Warm Ivory light & Pure-Black (`#000000`) dark Material 3 palette
-            - Searchable OpenRouter AI model selector, price tags (`৳`) enabled by default, **About & Developer** section, persistent footer disclaimer dismissal, and English & Bengali (`বাংলা`) UI
+            - Signed consistently with the repository keystore for conflict-free upgrades over existing installs
+            - Built-in automatic GitHub Releases updater with SHA-256 checksum & signing verification (`MediDesk-v${{ steps.app_meta.outputs.version }}.apk`)
+            - Offline medicine catalog (51,145+ brands, 2,688 generics, 526 companies) with per-sheet (`pata`) pricing, company browser, and optional OpenRouter AI search & chat
           generate_release_notes: true
           make_latest: "true"
           prerelease: false

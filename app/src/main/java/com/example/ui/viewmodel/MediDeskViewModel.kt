@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
@@ -331,6 +332,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun runStartupAutoChecks() {
+        if (disableBackgroundNetworkSyncForTests) return
         viewModelScope.launch {
             val settings = repository.settingsFlow.first()
             val meta = repository.getSyncMetadata()
@@ -580,7 +582,14 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             _isSearchModeActive.value = true
             detailBackStack.clear()
             _detailState.value = DetailUiState.None
-            _companyBrowse.update { it.copy(selectedCompany = null, visibleCompanyLimit = 40) }
+            _companyBrowse.update {
+                it.copy(
+                    selectedCompany = null,
+                    companies = emptyList(),
+                    isLoadingCompanies = true,
+                    visibleCompanyLimit = 40,
+                )
+            }
             loadCompaniesInternal(query)
             return
         }
@@ -1393,7 +1402,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
                 if (_isChatbotOpen.value) {
                     closeChatbot()
                 }
-            } else if (updated.autoUpdateAiModels && !hadApiKey && updated.hasApiKey) {
+            } else if (!disableBackgroundNetworkSyncForTests && updated.autoUpdateAiModels && !hadApiKey && updated.hasApiKey) {
                 updateAiModelsNow()
             }
             _settingsDialogVisible.value = false
@@ -1447,6 +1456,10 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
 
     companion object {
         private const val COMPANY_MEDICINES_PAGE_SIZE = 40
+
+        @VisibleForTesting
+        @Volatile
+        internal var disableBackgroundNetworkSyncForTests: Boolean = false
     }
 }
 
