@@ -21,18 +21,26 @@ import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import java.util.concurrent.ConcurrentHashMap
+import java.io.File
 
-private val dataStoreRegistry = ConcurrentHashMap<String, DataStore<Preferences>>()
+private val dataStoreRegistry = mutableMapOf<String, DataStore<Preferences>>()
 
-private val Context.settingsDataStore: DataStore<Preferences>
-    get() {
-        val file = applicationContext.preferencesDataStoreFile("medidesk_settings")
-        val key = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
-        return dataStoreRegistry.computeIfAbsent(key) {
+private fun resolveSettingsFile(context: Context): File {
+    val appContext = context.applicationContext ?: context
+    val rawFile = appContext.preferencesDataStoreFile("medidesk_settings")
+    rawFile.parentFile?.mkdirs()
+    return runCatching { rawFile.canonicalFile }.getOrDefault(rawFile.absoluteFile)
+}
+
+private fun getSettingsDataStore(context: Context): DataStore<Preferences> {
+    val file = resolveSettingsFile(context)
+    val key = file.path
+    return synchronized(dataStoreRegistry) {
+        dataStoreRegistry.getOrPut(key) {
             PreferenceDataStoreFactory.create(produceFile = { file })
         }
     }
+}
 
 data class SyncMetadata(
     val lastAppUpdateCheckAt: Long = 0L,
@@ -41,8 +49,9 @@ data class SyncMetadata(
     val remoteDbVersion: String = "Bundled 51k DB",
 )
 
-class SettingsStore(private val context: Context) {
+class SettingsStore(context: Context) {
 
+    private val dataStore: DataStore<Preferences> = getSettingsDataStore(context)
     private val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
     private val modelListAdapter = moshi.adapter(ModelListCache::class.java)
 
@@ -72,7 +81,7 @@ class SettingsStore(private val context: Context) {
         val DISCLAIMER_DISMISSED = booleanPreferencesKey("disclaimer_dismissed")
     }
 
-    val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
+    val settingsFlow: Flow<AppSettings> = dataStore.data.map { prefs ->
         val themeStr = prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name
         val themeMode = runCatching { ThemeMode.valueOf(themeStr) }.getOrDefault(ThemeMode.SYSTEM)
         val langStr = prefs[Keys.APP_LANGUAGE] ?: AppLanguage.EN.name
@@ -99,7 +108,7 @@ class SettingsStore(private val context: Context) {
         )
     }
 
-    val modelPresetsFlow: Flow<List<ModelPreset>> = context.settingsDataStore.data.map { prefs ->
+    val modelPresetsFlow: Flow<List<ModelPreset>> = dataStore.data.map { prefs ->
         val raw = prefs[Keys.CACHED_MODELS_JSON]
         val cached = if (!raw.isNullOrBlank()) {
             runCatching { modelListAdapter.fromJson(raw)?.models }.getOrNull()
@@ -109,7 +118,7 @@ class SettingsStore(private val context: Context) {
         if (cached.isNullOrEmpty()) OpenRouterPresets.presets else cached
     }
 
-    val syncMetadataFlow: Flow<SyncMetadata> = context.settingsDataStore.data.map { prefs ->
+    val syncMetadataFlow: Flow<SyncMetadata> = dataStore.data.map { prefs ->
         SyncMetadata(
             lastAppUpdateCheckAt = prefs[Keys.LAST_APP_CHECK_AT] ?: 0L,
             lastDbUpdateCheckAt = prefs[Keys.LAST_DB_CHECK_AT] ?: 0L,
@@ -118,14 +127,14 @@ class SettingsStore(private val context: Context) {
         )
     }
 
-    val disclaimerDismissedFlow: Flow<Boolean> = context.settingsDataStore.data.map { prefs ->
+    val disclaimerDismissedFlow: Flow<Boolean> = dataStore.data.map { prefs ->
         prefs[Keys.DISCLAIMER_DISMISSED] ?: false
     }
 
     suspend fun getSyncMetadata(): SyncMetadata = syncMetadataFlow.first()
 
     suspend fun updateSettings(settings: AppSettings) {
-        context.settingsDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.API_KEY] = settings.apiKey.trim()
             prefs[Keys.MODEL_PRESET] = settings.selectedModelPreset.ifBlank { OpenRouterPresets.DEFAULT_MODEL }
             prefs[Keys.USE_CUSTOM_MODEL] = settings.useCustomModel
@@ -145,32 +154,32 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun updateThemeMode(mode: ThemeMode) {
-        context.settingsDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = mode.name
         }
     }
 
     suspend fun updateLanguage(language: AppLanguage) {
-        context.settingsDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.APP_LANGUAGE] = language.name
         }
     }
 
     suspend fun saveRemoteModels(models: List<ModelPreset>, checkedAt: Long = System.currentTimeMillis()) {
-        context.settingsDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.CACHED_MODELS_JSON] = modelListAdapter.toJson(ModelListCache(models))
             prefs[Keys.LAST_AI_UPDATE_AT] = checkedAt
         }
     }
 
     suspend fun markAppUpdateChecked(checkedAt: Long = System.currentTimeMillis()) {
-        context.settingsDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.LAST_APP_CHECK_AT] = checkedAt
         }
     }
 
     suspend fun markDbChecked(versionLabel: String? = null, checkedAt: Long = System.currentTimeMillis()) {
-        context.settingsDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.LAST_DB_CHECK_AT] = checkedAt
             if (!versionLabel.isNullOrBlank()) {
                 prefs[Keys.REMOTE_DB_VERSION] = versionLabel
@@ -179,13 +188,13 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun clearApiKey() {
-        context.settingsDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs.remove(Keys.API_KEY)
         }
     }
 
     suspend fun dismissDisclaimer() {
-        context.settingsDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.DISCLAIMER_DISMISSED] = true
         }
     }

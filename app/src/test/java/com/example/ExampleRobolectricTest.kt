@@ -23,6 +23,7 @@ import com.example.data.model.AppLanguage
 import com.example.ui.util.MedicinePriceFormatter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -69,9 +70,17 @@ class ExampleRobolectricTest {
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule.onAllNodesWithTag("disclaimer_footer").fetchSemanticsNodes().isEmpty()
         }
+        composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("disclaimer_footer").fetchSemanticsNodes().size)
-        val persisted = runBlocking {
-            SettingsStore(ApplicationProvider.getApplicationContext()).disclaimerDismissedFlow.first()
+        val freshStore = SettingsStore(composeRule.activity.applicationContext)
+        var persisted = false
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            persisted = runBlocking {
+                withTimeoutOrNull(250) {
+                    freshStore.disclaimerDismissedFlow.first { it }
+                } == true
+            }
+            persisted
         }
         assertTrue("Expected disclaimer_dismissed to persist as true", persisted)
 
