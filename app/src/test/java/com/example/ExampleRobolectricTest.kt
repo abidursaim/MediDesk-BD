@@ -5,7 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -73,14 +73,10 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("disclaimer_footer").fetchSemanticsNodes().size)
         val freshStore = SettingsStore(composeRule.activity.applicationContext)
-        var persisted = false
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            persisted = runBlocking {
-                withTimeoutOrNull(250) {
-                    freshStore.disclaimerDismissedFlow.first { it }
-                } == true
-            }
-            persisted
+        val persisted = runBlocking {
+            withTimeoutOrNull(5_000) {
+                freshStore.disclaimerDismissedFlow.first { it }
+            } == true
         }
         assertTrue("Expected disclaimer_dismissed to persist as true", persisted)
 
