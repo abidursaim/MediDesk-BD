@@ -10,7 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Company Search & Catalog Browser**: Added a dedicated **Company Search** option on the Dashboard and search mode bar to search across pharmaceutical companies in the offline catalog, view each company's medicine & generic counts, and browse its full inventory with brand/generic/strength search, dosage-form filter chips, **A–Z Brand / By Generic** sorting, and pagination.
 
 ### Changed
-- **Custom MD Brand Logo & Theme**: Integrated the custom **MD** pharmacy emblem across the top bar, Settings, and About section, generated a small centered text-free launcher icon (`#F5F9FC`), and updated `Color.kt` to a matching **Cool White, Medical Blue & Teal** light palette and **Pure Black (`#000000`)** dark mode (`System` remains default).
+- **Botanical Apothecary Logo & Theme**: Integrated the botanical apothecary emblem (`#12362F`) across the top bar, Settings, About section, and adaptive launcher icon, and updated the Material 3 theme to a matching **Deep Pine, Mint, Coral, Saffron & Warm Ivory** light palette with **Pure Black (`#000000`)** dark mode (`System` remains default).
 - **Package ID & APK Release Naming**: Configured `applicationId = "com.abidursaim.medideskbd"`, removed unused template build plugins/comments, and updated CI release packaging to output `MediDesk-v<version>.apk` alongside `MediDesk-v<version>-release.apk` when signing secrets are present.
 
 ## [1.5.0] - 2026-12-20

@@ -45,7 +45,7 @@ A fast, clean, responsive **Android pharmacy counter medicine lookup & generic a
 ### 5. Bilingual & Calm Counter UI
 - Full **English & Bengali (`বাংলা`)** interface with a one-tap top-bar toggle and Settings picker.
 - Built with **Kotlin**, **Jetpack Compose**, and **Material Design 3**.
-- Custom **Cool White, Medical Blue & Teal** light palette and **Pure Black (`#000000`)** dark mode (matching the custom **MD** emblem) with quick top-bar toggle and `System / Light / Dark` picker in Settings.
+- Custom botanical apothecary logo (`#12362F` backdrop) and matching **Deep Pine, Mint, Coral, Saffron & Warm Ivory** light palette with **Pure Black (`#000000`)** dark mode (`System / Light / Dark` picker in Settings).
 - Custom bundled Google Fonts: **Plus Jakarta Sans**, **Inter**, **JetBrains Mono**, and **Noto Sans Bengali**.
 - Edge-to-edge adaptive layout for Android phones, foldables, and tablets.
 
@@ -121,7 +121,7 @@ app/src/main/
 │       ├── MediDeskApp.kt         # Adaptive root shell, sidebar, SAF backup launchers
 │       ├── components/            # CommonComponents, SearchSection, CompanyBrowseSection, DetailView, AiChatbotScreen, AboutDeveloperSection, SettingsDialog
 │       ├── i18n/                  # English & Bengali strings + medicine localizer
-│       ├── theme/                 # Medical Blue, Teal & Pure-Black Dark Material 3 palette & fonts
+│       ├── theme/                 # Deep Pine, Mint, Coral, Saffron & Pure-Black Dark Material 3 palette & fonts
 │       └── viewmodel/             # MediDeskViewModel (StateFlow MVVM)
 └── res/                           # Adaptive icon, fonts, EN/BN strings & themes
 .github/

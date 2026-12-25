@@ -2,12 +2,13 @@ package com.example.data.local
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import androidx.datastore.preferences.preferencesDataStoreFile
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
 import com.example.data.model.FontScaleMode
@@ -20,8 +21,18 @@ import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.util.concurrent.ConcurrentHashMap
 
-private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "medidesk_settings")
+private val dataStoreRegistry = ConcurrentHashMap<String, DataStore<Preferences>>()
+
+private val Context.settingsDataStore: DataStore<Preferences>
+    get() {
+        val file = applicationContext.preferencesDataStoreFile("medidesk_settings")
+        val key = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+        return dataStoreRegistry.computeIfAbsent(key) {
+            PreferenceDataStoreFactory.create(produceFile = { file })
+        }
+    }
 
 data class SyncMetadata(
     val lastAppUpdateCheckAt: Long = 0L,

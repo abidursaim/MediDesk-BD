@@ -36,16 +36,36 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
+        @Volatile
+        private var INSTANCE_PATH: String? = null
+
         fun getInstance(context: Context): AppDatabase {
-            return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    AppDatabase::class.java,
-                    "medidesk_bd.db",
-                )
-                    .addMigrations(MIGRATION_1_2)
-                    .build()
-                    .also { INSTANCE = it }
+            val appContext = context.applicationContext
+            val dbPath = appContext.getDatabasePath("medidesk_bd.db").absolutePath
+            val current = INSTANCE
+            if (current != null && INSTANCE_PATH == dbPath && current.isOpen) {
+                return current
+            }
+            return synchronized(this) {
+                val existing = INSTANCE
+                if (existing != null && INSTANCE_PATH == dbPath && existing.isOpen) {
+                    existing
+                } else {
+                    if (existing != null && INSTANCE_PATH != dbPath) {
+                        runCatching { existing.close() }
+                    }
+                    Room.databaseBuilder(
+                        appContext,
+                        AppDatabase::class.java,
+                        "medidesk_bd.db",
+                    )
+                        .addMigrations(MIGRATION_1_2)
+                        .build()
+                        .also {
+                            INSTANCE = it
+                            INSTANCE_PATH = dbPath
+                        }
+                }
             }
         }
     }

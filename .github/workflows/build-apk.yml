@@ -241,10 +241,12 @@ jobs:
 
             ### Highlights
             - Built-in offline medicine catalog (51,145+ brands, 2,688 generics, 526 companies) with one-tap **Update DB** button on the Dashboard
+            - **Per Sheet / Pata Pricing**: Displays pack size and calculated per-strip/sheet price alongside unit MRP across search rows, detail hero cards, and alternatives
+            - **In-App APK Downloader & Installer**: Downloads updates inside the app with progress tracking, SHA-256 verification, install permission prompt, and signing-conflict handling
             - **Company Search & Catalog Browser**: Search pharmaceutical companies and browse their full medicine catalog with dosage-form filters, brand/generic sorting, and pagination
             - Brand Search prioritizes large **Brand Name** then **Generic Name** with sticky alternative search, **"Show more"** pagination, and clickable alternative brands
             - Generic Search shows large **Generic Name** with **Medicine List** only
-            - Custom **MD** brand logo, centered adaptive launcher icon, and matching Cool-White / Medical-Blue / Teal light & Pure-Black (`#000000`) dark palette
+            - Botanical apothecary logo, seamless `#12362F` adaptive launcher icon, and matching Deep Pine / Mint / Coral / Saffron / Warm Ivory light & Pure-Black (`#000000`) dark Material 3 palette
             - Searchable OpenRouter AI model selector, price tags (`৳`) enabled by default, **About & Developer** section, persistent footer disclaimer dismissal, and English & Bengali (`বাংলা`) UI
           generate_release_notes: true
           make_latest: "true"

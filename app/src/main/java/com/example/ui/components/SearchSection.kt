@@ -145,6 +145,7 @@ private val QUICK_AI_EXAMPLES_BN = listOf(
     "শুকনো কাশি",
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchHeaderAndResults(
     query: String,
@@ -296,12 +297,11 @@ fun SearchHeaderAndResults(
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 if (catalogStats.isReady) {
                     StatusPill(
@@ -386,11 +386,11 @@ fun SearchHeaderAndResults(
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // Mode pills above search bar (AI pill stays visible but disabled until OpenRouter API key is added)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 ModeChip(
                     label = strings.actionBrandSearchTitle,

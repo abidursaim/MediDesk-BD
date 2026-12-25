@@ -19,6 +19,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.OfflineCatalogDatabase
 import com.example.data.local.SettingsStore
+import com.example.data.model.AppLanguage
+import com.example.ui.util.MedicinePriceFormatter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -46,8 +48,8 @@ class ExampleRobolectricTest {
     @Test
     fun `dashboard exposes Update DB quick action and About Developer dialog`() {
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("dashboard_update_db_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("dashboard_about_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("dashboard_update_db_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("dashboard_about_button").performScrollTo().assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("about_developer_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("about_developer_name", useUnmergedTree = true).assertIsDisplayed()
@@ -81,13 +83,13 @@ class ExampleRobolectricTest {
         assertEquals(0, composeRule.onAllNodesWithTag("disclaimer_footer").fetchSemanticsNodes().size)
 
         // Opening Brand -> Detail screen also stays clear of the dismissed disclaimer
-        composeRule.onNodeWithTag("big_btn_brand_search").performClick()
-        composeRule.onNodeWithTag("medicine_search_input").performTextInput("Monas")
-        composeRule.onNodeWithTag("medicine_search_submit_button").performClick()
+        composeRule.onNodeWithTag("big_btn_brand_search").performScrollTo().performClick()
+        composeRule.onNodeWithTag("medicine_search_input").performScrollTo().performTextInput("Monas")
+        composeRule.onNodeWithTag("medicine_search_submit_button").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) {
             composeRule.onAllNodesWithTag("variant_card_0").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("variant_card_0").performClick()
+        composeRule.onNodeWithTag("variant_card_0").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) {
             composeRule.onAllNodesWithTag("medicine_detail_dashboard").fetchSemanticsNodes().isNotEmpty()
         }
@@ -119,13 +121,14 @@ class ExampleRobolectricTest {
     @Test
     fun `brand search shows brand large first then generic in detail view`() {
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("big_btn_brand_search").performClick()
-        composeRule.onNodeWithTag("medicine_search_input").performTextInput("Monas")
-        composeRule.onNodeWithTag("medicine_search_submit_button").performClick()
+        composeRule.onNodeWithTag("big_btn_brand_search").performScrollTo().performClick()
+        composeRule.onNodeWithTag("medicine_search_input").performScrollTo().performTextInput("Monas")
+        composeRule.onNodeWithTag("medicine_search_submit_button").performScrollTo().performClick()
 
         composeRule.waitUntil(timeoutMillis = 10_000) {
             composeRule.onAllNodesWithTag("variant_card_0").fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithTag("variant_card_0").performScrollTo()
         composeRule.onNodeWithTag("variant_card_sheet_price_0", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("variant_card_0").performClick()
 
@@ -142,24 +145,41 @@ class ExampleRobolectricTest {
     fun `offline catalog loads pack info for Monas and Napa`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = OfflineCatalogDatabase(context)
-        val monas = db.searchByBrand("Monas", limit = 5).firstOrNull { it.strength.contains("10") }
+        val monas = db.searchByBrand("Monas", limit = 10).firstOrNull { it.strength.contains("10") }
         assertTrue("Expected Monas 10 mg with packInfo, got $monas", monas != null && !monas.packInfo.isNullOrBlank())
-        val napa = db.searchByBrand("Napa", limit = 5).firstOrNull { it.strength.contains("500") && it.dosageForm.contains("Tablet", ignoreCase = true) }
+        val monasSheet = MedicinePriceFormatter.parse(
+            rawPrice = monas!!.approxMrpBdt,
+            rawPackInfo = monas.packInfo,
+            dosageForm = monas.dosageForm,
+            language = AppLanguage.EN,
+        )?.formatCompactSheetLabel(AppLanguage.EN)
+        assertTrue("Expected Monas 10 mg sheet price, got $monasSheet", !monasSheet.isNullOrBlank())
+
+        // Napa sorts IV infusion/syrup/suppository rows before 500 mg Tablet by strength_norm.
+        val napa = db.searchByBrand("Napa", limit = 20)
+            .firstOrNull { it.strength.contains("500") && it.dosageForm.contains("Tablet", ignoreCase = true) }
         assertTrue("Expected Napa 500 mg Tablet with packInfo, got $napa", napa != null && !napa.packInfo.isNullOrBlank())
+        val napaSheet = MedicinePriceFormatter.parse(
+            rawPrice = napa!!.approxMrpBdt,
+            rawPackInfo = napa.packInfo,
+            dosageForm = napa.dosageForm,
+            language = AppLanguage.EN,
+        )?.formatCompactSheetLabel(AppLanguage.EN)
+        assertTrue("Expected Napa 500 mg Tablet sheet price, got $napaSheet", !napaSheet.isNullOrBlank())
     }
 
     @Test
     fun `generic search shows generic header and medicine list only`() {
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("big_btn_generic_search").performClick()
-        composeRule.onNodeWithTag("medicine_search_input").performTextInput("Montelukast")
-        composeRule.onNodeWithTag("medicine_search_submit_button").performClick()
+        composeRule.onNodeWithTag("big_btn_generic_search").performScrollTo().performClick()
+        composeRule.onNodeWithTag("medicine_search_input").performScrollTo().performTextInput("Montelukast")
+        composeRule.onNodeWithTag("medicine_search_submit_button").performScrollTo().performClick()
 
         composeRule.waitUntil(timeoutMillis = 10_000) {
             composeRule.onAllNodesWithTag("generic_group_header").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onAllNodesWithTag("generic_group_header")[0].assertIsDisplayed()
-        composeRule.onNodeWithTag("variant_card_0").performClick()
+        composeRule.onAllNodesWithTag("generic_group_header")[0].performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("variant_card_0").performScrollTo().performClick()
 
         composeRule.waitUntil(timeoutMillis = 10_000) {
             composeRule.onAllNodesWithTag("medicine_detail_dashboard").fetchSemanticsNodes().isNotEmpty()
@@ -173,14 +193,14 @@ class ExampleRobolectricTest {
     @Test
     fun `brand detail paginates alternatives filters sticky bar and redirects when alternative clicked`() {
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("big_btn_brand_search").performClick()
-        composeRule.onNodeWithTag("medicine_search_input").performTextInput("Monas")
-        composeRule.onNodeWithTag("medicine_search_submit_button").performClick()
+        composeRule.onNodeWithTag("big_btn_brand_search").performScrollTo().performClick()
+        composeRule.onNodeWithTag("medicine_search_input").performScrollTo().performTextInput("Monas")
+        composeRule.onNodeWithTag("medicine_search_submit_button").performScrollTo().performClick()
 
         composeRule.waitUntil(timeoutMillis = 10_000) {
             composeRule.onAllNodesWithTag("variant_card_0").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("variant_card_0").performClick()
+        composeRule.onNodeWithTag("variant_card_0").performScrollTo().performClick()
 
         composeRule.waitUntil(timeoutMillis = 10_000) {
             composeRule.onAllNodesWithTag("medicine_detail_dashboard").fetchSemanticsNodes().isNotEmpty()
@@ -243,13 +263,13 @@ class ExampleRobolectricTest {
     @Test
     fun `AI options stay visible but disabled until OpenRouter API key is added and support searchable models`() {
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("big_btn_brand_search").assertIsDisplayed().assertIsEnabled()
-        composeRule.onNodeWithTag("big_btn_generic_search").assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag("big_btn_brand_search").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag("big_btn_generic_search").performScrollTo().assertIsDisplayed().assertIsEnabled()
 
         // AI options stay visible in a locked/disabled state without key
         composeRule.onNodeWithTag("big_btn_ai_search", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
         composeRule.onNodeWithTag("big_btn_ai_chatbot", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
-        composeRule.onNodeWithTag("mode_chip_ai", useUnmergedTree = true).assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithTag("mode_chip_ai", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
 
         // Settings model selector stays visible-disabled without key, unlocks & searches when key added
         composeRule.onNodeWithTag("settings_button").performClick()
@@ -261,7 +281,9 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_model_search_input").performScrollTo().assertIsEnabled().performTextInput("deepseek")
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_model_list").performScrollTo()
+        composeRule.onNodeWithTag("settings_model_list")
+            .performScrollTo()
+            .performScrollToNode(hasTestTag("model_preset_deepseek_deepseek-chat"))
         composeRule.onNodeWithTag("model_preset_deepseek_deepseek-chat").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("settings_model_search_clear_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("settings_save_button").performClick()
@@ -274,7 +296,7 @@ class ExampleRobolectricTest {
         }
         composeRule.onNodeWithTag("big_btn_ai_search", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsEnabled()
         composeRule.onNodeWithTag("big_btn_ai_chatbot", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsEnabled()
-        composeRule.onNodeWithTag("mode_chip_ai", useUnmergedTree = true).assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag("mode_chip_ai", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsEnabled()
 
         // Remove API key -> AI options disable again cleanly while staying visible
         composeRule.onNodeWithTag("settings_button").performClick()
@@ -290,7 +312,7 @@ class ExampleRobolectricTest {
         }
         composeRule.onNodeWithTag("big_btn_ai_search", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
         composeRule.onNodeWithTag("big_btn_ai_chatbot", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
-        composeRule.onNodeWithTag("mode_chip_ai", useUnmergedTree = true).assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithTag("mode_chip_ai", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
     }
 
     @Test
@@ -336,26 +358,26 @@ class ExampleRobolectricTest {
             composeRule.onAllNodesWithTag("company_card_0").fetchSemanticsNodes().isNotEmpty()
         }
 
-        composeRule.onNodeWithTag("medicine_search_input").performTextInput("Square")
-        composeRule.onNodeWithTag("medicine_search_submit_button").performClick()
+        composeRule.onNodeWithTag("medicine_search_input").performScrollTo().performTextInput("Square")
+        composeRule.onNodeWithTag("medicine_search_submit_button").performScrollTo().performClick()
 
         composeRule.waitUntil(timeoutMillis = 10_000) {
             composeRule.onAllNodesWithTag("company_card_0").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("company_card_0").performClick()
+        composeRule.onNodeWithTag("company_card_0").performScrollTo().performClick()
 
         composeRule.waitUntil(timeoutMillis = 10_000) {
             composeRule.onAllNodesWithTag("selected_company_heading").fetchSemanticsNodes().isNotEmpty() &&
                 composeRule.onAllNodesWithTag("company_medicine_card_0").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("selected_company_heading").assertIsDisplayed()
+        composeRule.onNodeWithTag("selected_company_heading").performScrollTo().assertIsDisplayed()
 
         // Filter inside company medicines and open detail view
-        composeRule.onNodeWithTag("company_medicine_filter_input").performTextInput("Seclo")
+        composeRule.onNodeWithTag("company_medicine_filter_input").performScrollTo().performTextInput("Seclo")
         composeRule.waitUntil(timeoutMillis = 10_000) {
             composeRule.onAllNodesWithTag("company_medicine_card_0").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("company_medicine_card_0").performClick()
+        composeRule.onNodeWithTag("company_medicine_card_0").performScrollTo().performClick()
 
         composeRule.waitUntil(timeoutMillis = 10_000) {
             composeRule.onAllNodesWithTag("medicine_detail_dashboard").fetchSemanticsNodes().isNotEmpty()
