@@ -1,3 +1,9 @@
+import java.io.File
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.process.CommandLineArgumentProvider
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
@@ -62,7 +68,7 @@ android {
 }
 
 ksp {
-  arg("room.schemaLocation", "$projectDir/schemas")
+  arg(RoomSchemaArgProvider(file("schemas")))
 }
 
 // Some unused dependencies are commented out below instead of being removed.
@@ -113,4 +119,13 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
+}
+
+class RoomSchemaArgProvider(
+  @get:InputDirectory
+  @get:PathSensitive(PathSensitivity.RELATIVE)
+  val schemaDir: File,
+) : CommandLineArgumentProvider {
+  override fun asArguments(): Iterable<String> =
+    listOf("room.schemaLocation=${schemaDir.path}")
 }
