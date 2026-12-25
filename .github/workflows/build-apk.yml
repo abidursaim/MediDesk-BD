@@ -90,18 +90,45 @@ jobs:
           fi
 
       - name: Restore persistent signing keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         shell: bash
         run: |
           set -euo pipefail
-          if [ ! -s "debug.keystore" ] && [ -s "debug.keystore.base64" ]; then
-            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
-          fi
           if [ ! -s "debug.keystore" ]; then
-            echo "::error::Persistent debug.keystore / debug.keystore.base64 is missing."
+            if [ -s "debug.keystore.base64" ]; then
+              echo "Restoring debug.keystore from repository debug.keystore.base64..."
+              tr -cd 'A-Za-z0-9+/=' < debug.keystore.base64 | base64 -d > debug.keystore
+            elif [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
+              echo "Restoring debug.keystore from DEBUG_KEYSTORE_BASE64 secret..."
+              printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -cd 'A-Za-z0-9+/=' | base64 -d > debug.keystore
+            else
+              echo "::warning::debug.keystore.base64 not found in checkout; generating a fallback debug.keystore. Push debug.keystore.base64 (or set DEBUG_KEYSTORE_BASE64 secret) for cross-build upgrade signing consistency."
+              keytool -genkeypair -noprompt -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+
+          if [ ! -s "debug.keystore" ]; then
+            echo "::error::Failed to prepare debug.keystore."
             exit 1
           fi
-          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey > /tmp/keystore_info.txt
-          grep -E "Alias name:|SHA256:" /tmp/keystore_info.txt || cat /tmp/keystore_info.txt
+
+          if keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey > /tmp/keystore_info.txt 2>&1; then
+            grep -E "Alias name:|SHA256:" /tmp/keystore_info.txt || cat /tmp/keystore_info.txt
+          else
+            cat /tmp/keystore_info.txt || true
+            rm -f /tmp/keystore_info.txt
+            echo "::error::debug.keystore exists but could not be read with expected storepass/alias."
+            exit 1
+          fi
           rm -f /tmp/keystore_info.txt
 
       - name: Build APK
