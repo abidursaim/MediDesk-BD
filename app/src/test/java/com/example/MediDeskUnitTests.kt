@@ -3,17 +3,24 @@ package com.example
 import com.example.data.model.AiGuidedResponse
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
+import com.example.data.model.AppUpdateDownloadState
 import com.example.data.model.FontScaleMode
 import com.example.data.model.OpenRouterPresets
+import com.example.data.model.ReleaseApkAsset
+import com.example.data.model.UpdateConflictReason
 import com.example.data.model.VariantSuggestion
+import com.example.data.remote.ApkUpdateManager
 import com.example.data.remote.AppUpdaterClient
 import com.example.data.remote.OpenRouterClient
+import com.example.data.remote.PackageArchiveSummary
 import com.example.ui.i18n.BengaliStrings
 import com.example.ui.i18n.EnglishStrings
 import com.example.ui.i18n.MedicineBnLocalizer
+import com.example.ui.util.MedicinePriceFormatter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -190,5 +197,190 @@ class MediDeskUnitTests {
         assertTrue(en.actionCompanySearchTitle.isNotBlank() && bn.actionCompanySearchTitle.isNotBlank())
         assertTrue(en.companyDirectoryTitle.isNotBlank() && bn.companyDirectoryTitle.isNotBlank())
         assertTrue(en.companyShowingCountFormat(10, 50).contains("10"))
+    }
+
+    @Test
+    fun `price formatter computes standard 10-piece sheet price for tablets in EN and BN`() {
+        val monasEn = MedicinePriceFormatter.parse(
+            rawPrice = "৳16.00/pc",
+            rawPackInfo = "(30's pack: ৳ 480.00)",
+            dosageForm = "Tablet",
+            language = AppLanguage.EN,
+        )
+        assertNotNull(monasEn)
+        assertEquals(160.0, monasEn!!.sheetPriceBdt!!, 0.01)
+        assertEquals(10, monasEn.sheetUnitCount)
+        assertEquals("৳160/sheet", monasEn.formatCompactSheetLabel(AppLanguage.EN))
+        assertEquals("৳160 / sheet (10 pcs)", monasEn.formatDetailedSheetLabel(AppLanguage.EN))
+        assertEquals("30's pack: ৳480", monasEn.formatPackSummary(AppLanguage.EN))
+
+        val napaBn = MedicinePriceFormatter.parse(
+            rawPrice = "৳1.20/pc",
+            rawPackInfo = "(510's pack: ৳ 612.00)",
+            dosageForm = "Tablet",
+            language = AppLanguage.BN,
+        )
+        assertNotNull(napaBn)
+        assertEquals("৳12/পাতা", napaBn!!.formatCompactSheetLabel(AppLanguage.BN))
+        assertEquals("৳12 / পাতা (১০টি)", napaBn.formatDetailedSheetLabel(AppLanguage.BN))
+    }
+
+    @Test
+    fun `price formatter handles small packs DGDA anomalies corrupt values and non-solid forms`() {
+        val smallPack = MedicinePriceFormatter.parse(
+            rawPrice = "৳48.00/pc",
+            rawPackInfo = "(4's pack: ৳ 192.00)",
+            dosageForm = "Capsule",
+            language = AppLanguage.EN,
+        )
+        assertNotNull(smallPack)
+        assertEquals(4, smallPack!!.sheetUnitCount)
+        assertEquals("৳192/4's pack", smallPack.formatCompactSheetLabel(AppLanguage.EN))
+
+        val packTotalAnomaly = MedicinePriceFormatter.parse(
+            rawPrice = "৳300.00",
+            rawPackInfo = "(100's pack)",
+            dosageForm = "Tablet",
+            language = AppLanguage.EN,
+        )
+        assertNotNull(packTotalAnomaly)
+        assertTrue(packTotalAnomaly!!.isEstimatedPackPrice)
+        assertNull(packTotalAnomaly.sheetPriceBdt)
+        assertEquals("৳300 (100's pack)", packTotalAnomaly.primaryDisplay)
+
+        val corrupt = MedicinePriceFormatter.parse(
+            rawPrice = "৳102574.00",
+            rawPackInfo = null,
+            dosageForm = "Suspension",
+            language = AppLanguage.EN,
+        )
+        assertNull(corrupt)
+
+        val syrup = MedicinePriceFormatter.parse(
+            rawPrice = "৳45.00/bottle",
+            rawPackInfo = "(100 ml)",
+            dosageForm = "Syrup",
+            language = AppLanguage.EN,
+        )
+        assertNotNull(syrup)
+        assertNull(syrup!!.sheetPriceBdt)
+        assertNull(syrup.formatCompactSheetLabel(AppLanguage.EN))
+    }
+
+    @Test
+    fun `updater selects build-variant matching APK asset and parses SHA256SUMS`() {
+        val debugAsset = ReleaseApkAsset(
+            name = "MediDesk-v1.7.0.apk",
+            downloadUrl = "https://example.com/debug.apk",
+            sizeBytes = 25_000_000L,
+            isReleaseBuild = false,
+        )
+        val releaseAsset = ReleaseApkAsset(
+            name = "MediDesk-v1.7.0-release.apk",
+            downloadUrl = "https://example.com/release.apk",
+            sizeBytes = 18_000_000L,
+            isReleaseBuild = true,
+        )
+        val assets = listOf(releaseAsset, debugAsset)
+
+        assertEquals(debugAsset, AppUpdaterClient.selectBestApkAsset(assets, isInstalledDebuggable = true))
+        assertEquals(releaseAsset, AppUpdaterClient.selectBestApkAsset(assets, isInstalledDebuggable = false))
+        assertEquals("23.8 MB", AppUpdaterClient.formatBytes(25_000_000L))
+        assertEquals("512 KB", AppUpdaterClient.formatBytes(512 * 1024L))
+
+        val hashA = "a".repeat(64)
+        val hashB = "B".repeat(64)
+        val parsed = AppUpdaterClient.parseSha256Sums(
+            """
+            $hashA  MediDesk-v1.7.0.apk
+            $hashB *release-apks/MediDesk-v1.7.0-release.apk
+            """.trimIndent(),
+        )
+        assertEquals(hashA, parsed["MediDesk-v1.7.0.apk"])
+        assertEquals(hashB.lowercase(), parsed["MediDesk-v1.7.0-release.apk"])
+    }
+
+    @Test
+    fun `verifyCompatibility catches signature package downgrade and checksum conflicts`() {
+        val certA = "1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff"
+        val certB = "ffffeeeeddddccccbbbbaaaa0000999988887777666655554444333322221111"
+        val installed = PackageArchiveSummary(
+            packageName = "com.abidursaim.medideskbd",
+            versionName = "1.6.0",
+            versionCode = 6L,
+            signingCertSha256s = setOf(certA),
+            isDebuggable = true,
+        )
+        val alt = ReleaseApkAsset("MediDesk-v1.7.0-release.apk", "https://example.com/r.apk", 100L, true)
+
+        val ok = ApkUpdateManager.verifyCompatibility(
+            installed = installed,
+            incoming = installed.copy(versionName = "1.7.0", versionCode = 7L),
+            apkFilePath = "/tmp/ok.apk",
+            assetName = "MediDesk-v1.7.0.apk",
+            expectedSha256 = "abc",
+            actualSha256 = "ABC",
+            alternateAsset = alt,
+            releaseUrl = "https://github.com/abidursaim/MediDesk-BD/releases",
+        )
+        assertTrue(ok is AppUpdateDownloadState.ReadyToInstall)
+        assertEquals(true, (ok as AppUpdateDownloadState.ReadyToInstall).sha256Verified)
+
+        val sigMismatch = ApkUpdateManager.verifyCompatibility(
+            installed = installed,
+            incoming = installed.copy(versionName = "1.7.0", versionCode = 7L, signingCertSha256s = setOf(certB)),
+            apkFilePath = "/tmp/sig.apk",
+            assetName = "MediDesk-v1.7.0-release.apk",
+            expectedSha256 = null,
+            actualSha256 = null,
+            alternateAsset = alt,
+            releaseUrl = "https://github.com/abidursaim/MediDesk-BD/releases",
+        ) as AppUpdateDownloadState.ConflictDetected
+        assertEquals(UpdateConflictReason.SIGNATURE_MISMATCH, sigMismatch.reason)
+        assertEquals(ApkUpdateManager.shortFingerprint(certA), sigMismatch.installedSigShort)
+        assertEquals(ApkUpdateManager.shortFingerprint(certB), sigMismatch.incomingSigShort)
+
+        val pkgMismatch = ApkUpdateManager.verifyCompatibility(
+            installed = installed,
+            incoming = installed.copy(packageName = "com.other.app", versionName = "1.7.0", versionCode = 7L),
+            apkFilePath = "/tmp/pkg.apk",
+            assetName = "other.apk",
+            expectedSha256 = null,
+            actualSha256 = null,
+            alternateAsset = null,
+            releaseUrl = "",
+        ) as AppUpdateDownloadState.ConflictDetected
+        assertEquals(UpdateConflictReason.PACKAGE_NAME_MISMATCH, pkgMismatch.reason)
+
+        val downgrade = ApkUpdateManager.verifyCompatibility(
+            installed = installed,
+            incoming = installed.copy(versionName = "1.5.0", versionCode = 5L),
+            apkFilePath = "/tmp/old.apk",
+            assetName = "old.apk",
+            expectedSha256 = null,
+            actualSha256 = null,
+            alternateAsset = null,
+            releaseUrl = "",
+        ) as AppUpdateDownloadState.ConflictDetected
+        assertEquals(UpdateConflictReason.VERSION_DOWNGRADE, downgrade.reason)
+
+        val checksumFail = ApkUpdateManager.verifyCompatibility(
+            installed = installed,
+            incoming = installed.copy(versionName = "1.7.0", versionCode = 7L),
+            apkFilePath = "/tmp/bad.apk",
+            assetName = "bad.apk",
+            expectedSha256 = certA,
+            actualSha256 = certB,
+            alternateAsset = null,
+            releaseUrl = "",
+        ) as AppUpdateDownloadState.ConflictDetected
+        assertEquals(UpdateConflictReason.CHECKSUM_MISMATCH, checksumFail.reason)
+    }
+
+    @Test
+    fun `bengali localizer translates sheet strip and pack price units`() {
+        assertEquals("৳160/পাতা", MedicineBnLocalizer.localizePrice("৳160/sheet", AppLanguage.BN))
+        assertEquals("৳160/পাতা", MedicineBnLocalizer.localizePrice("৳160/strip", AppLanguage.BN))
+        assertEquals("৳480/প্যাক", MedicineBnLocalizer.localizePrice("৳480/pack", AppLanguage.BN))
     }
 }

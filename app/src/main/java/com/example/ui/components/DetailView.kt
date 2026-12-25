@@ -58,6 +58,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -76,6 +78,7 @@ import com.example.ui.i18n.MedicineBnLocalizer
 import com.example.ui.theme.BookmarkGold
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalMediDeskColors
+import com.example.ui.util.MedicinePriceFormatter
 import com.example.ui.viewmodel.DetailUiState
 
 private const val INITIAL_ALT_BATCH = 10
@@ -203,12 +206,24 @@ fun MedicineDetailView(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 4.dp)
-                            .clip(RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(24.dp))
                             .background(
                                 Brush.linearGradient(
                                     colors = listOf(semantic.heroStart, semantic.heroEnd),
                                 ),
                             )
+                            .drawBehind {
+                                drawCircle(
+                                    color = semantic.heroAccent.copy(alpha = 0.14f),
+                                    radius = size.maxDimension * 0.40f,
+                                    center = Offset(size.width * 0.94f, size.height * 0.08f),
+                                )
+                                drawCircle(
+                                    color = Color.White.copy(alpha = 0.06f),
+                                    radius = size.maxDimension * 0.28f,
+                                    center = Offset(size.width * 0.06f, size.height * 0.96f),
+                                )
+                            }
                             .padding(20.dp),
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -354,6 +369,83 @@ fun MedicineDetailView(
                                         color = Color.White.copy(alpha = 0.84f),
                                     )
                                 }
+                                if (showPrices) {
+                                    val heroAlt = detail.alternatives.firstOrNull {
+                                        it.brandName.equals(detail.searchedBrand, ignoreCase = true)
+                                    }
+                                    val heroPrice = remember(detail.approxMrpBdt, detail.packInfo, heroAlt, detail.dosageForm, strings.language) {
+                                        MedicinePriceFormatter.parse(
+                                            rawPrice = detail.approxMrpBdt ?: heroAlt?.approxMrpBdt,
+                                            rawPackInfo = detail.packInfo ?: heroAlt?.packInfo,
+                                            dosageForm = detail.dosageForm,
+                                            language = strings.language,
+                                        )
+                                    }
+                                    if (heroPrice != null && heroPrice.hasAnyPrice) {
+                                        val detailedSheet = heroPrice.formatDetailedSheetLabel(strings.language)
+                                        val packSummary = heroPrice.formatPackSummary(strings.language)
+                                        Surface(
+                                            color = Color.White.copy(alpha = 0.14f),
+                                            shape = RoundedCornerShape(16.dp),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 4.dp)
+                                                .testTag("detail_hero_price_card"),
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                FlowRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
+                                                    Column {
+                                                        Text(
+                                                            text = if (heroPrice.isEstimatedPackPrice) strings.labelPerPack else strings.labelPerPiece,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = Color.White.copy(alpha = 0.78f),
+                                                        )
+                                                        Text(
+                                                            text = heroPrice.primaryDisplay,
+                                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                                fontFamily = if (strings.language == AppLanguage.EN) JetBrainsMonoFamily else MaterialTheme.typography.titleMedium.fontFamily,
+                                                                fontWeight = FontWeight.Bold,
+                                                            ),
+                                                            color = Color.White,
+                                                        )
+                                                    }
+                                                    if (!detailedSheet.isNullOrBlank()) {
+                                                        Column {
+                                                            Text(
+                                                                text = strings.labelPerSheet,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = semantic.heroAccent,
+                                                            )
+                                                            Text(
+                                                                text = detailedSheet,
+                                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                                    fontFamily = if (strings.language == AppLanguage.EN) JetBrainsMonoFamily else MaterialTheme.typography.titleMedium.fontFamily,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                ),
+                                                                color = Color.White,
+                                                                modifier = Modifier.testTag("detail_hero_sheet_price"),
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                if (!packSummary.isNullOrBlank()) {
+                                                    Text(
+                                                        text = packSummary,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Color.White.copy(alpha = 0.85f),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -479,7 +571,18 @@ fun MedicineDetailView(
                         items = displayedAlternatives,
                         key = { idx, alt -> "${idx}_${alt.brandName}_${alt.company}_${alt.strengthAndForm}" },
                     ) { idx, alt ->
-                        val localizedPrice = MedicineBnLocalizer.localizePrice(
+                        val altPriceBreakdown = remember(alt.approxMrpBdt, alt.packInfo, alt.strengthAndForm, detail.dosageForm, strings.language) {
+                            MedicinePriceFormatter.parse(
+                                rawPrice = alt.approxMrpBdt,
+                                rawPackInfo = alt.packInfo,
+                                dosageForm = detail.dosageForm.ifBlank { alt.strengthAndForm },
+                                language = strings.language,
+                            )
+                        }
+                        val altSheetLabel = remember(altPriceBreakdown, strings.language) {
+                            altPriceBreakdown?.formatCompactSheetLabel(strings.language)
+                        }
+                        val localizedPrice = altPriceBreakdown?.primaryDisplay ?: MedicineBnLocalizer.localizePrice(
                             alt.approxMrpBdt.ifBlank { strings.priceUnavailable },
                             strings.language,
                         )
@@ -488,15 +591,15 @@ fun MedicineDetailView(
                         Surface(
                             onClick = { onSelectAlternative(alt) },
                             color = if (isCurrentBrand) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
                             } else {
                                 MaterialTheme.colorScheme.surface
                             },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(
                                 width = 1.dp,
                                 color = if (isCurrentBrand) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.48f)
                                 } else {
                                     semantic.cardBorder
                                 },
@@ -516,14 +619,27 @@ fun MedicineDetailView(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
-                                    Text(
-                                        text = alt.brandName,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = alt.brandName,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        if (isCurrentBrand) {
+                                            StatusPill(
+                                                label = strings.badgeCurrentBrand,
+                                                containerColor = MaterialTheme.colorScheme.primary,
+                                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                            )
+                                        }
+                                    }
                                     Text(
                                         text = listOf(alt.company, alt.strengthAndForm)
                                             .filter { it.isNotBlank() }
@@ -539,7 +655,10 @@ fun MedicineDetailView(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     if (showPrices) {
-                                        Column(horizontalAlignment = Alignment.End) {
+                                        Column(
+                                            horizontalAlignment = Alignment.End,
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
                                             Text(
                                                 text = localizedPrice,
                                                 style = MaterialTheme.typography.labelLarge.copy(
@@ -555,12 +674,37 @@ fun MedicineDetailView(
                                                 } else {
                                                     MaterialTheme.colorScheme.primary
                                                 },
+                                                maxLines = 1,
                                             )
-                                            Text(
-                                                text = strings.labelApproxMrp,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
+                                            if (!altSheetLabel.isNullOrBlank()) {
+                                                Surface(
+                                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                                                    shape = RoundedCornerShape(6.dp),
+                                                ) {
+                                                    Text(
+                                                        text = altSheetLabel,
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontFamily = if (strings.language == AppLanguage.EN) {
+                                                                JetBrainsMonoFamily
+                                                            } else {
+                                                                MaterialTheme.typography.labelSmall.fontFamily
+                                                            },
+                                                            fontWeight = FontWeight.Bold,
+                                                        ),
+                                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                        maxLines = 1,
+                                                        modifier = Modifier
+                                                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                                                            .testTag("alternative_sheet_price_$idx"),
+                                                    )
+                                                }
+                                            } else {
+                                                Text(
+                                                    text = strings.labelApproxMrp,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
                                         }
                                     }
                                     Icon(

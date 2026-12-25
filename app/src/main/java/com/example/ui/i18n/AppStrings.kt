@@ -193,6 +193,33 @@ data class MediDeskStrings(
     val companyNoResultsHint: String,
     val companyNoMedicinesTitle: String,
     val companyNoMedicinesHint: String,
+    val labelPerPiece: String,
+    val labelPerSheet: String,
+    val labelPerPack: String,
+    val badgeCurrentBrand: String,
+    val updateAvailableTitle: (String) -> String,
+    val updateDownloadInstall: String,
+    val updateDownloading: (Int) -> String,
+    val updateDownloadingIndeterminate: String,
+    val updateVerifying: String,
+    val updateReadyTitle: String,
+    val updateInstallNow: String,
+    val updatePermissionTitle: String,
+    val updatePermissionBody: String,
+    val updateOpenSettings: String,
+    val updateConflictTitle: String,
+    val updateConflictSignatureBody: (String, String) -> String,
+    val updateConflictPackageBody: (String, String) -> String,
+    val updateConflictDowngradeBody: (String, String) -> String,
+    val updateConflictInvalidApkBody: String,
+    val updateConflictChecksumBody: String,
+    val updateConflictBackupTip: String,
+    val updateTryOtherApk: (String) -> String,
+    val updateUninstallCurrent: String,
+    val updateOpenReleasePage: String,
+    val updateRetryDownload: String,
+    val updateVerifiedSha256: String,
+    val updateBuildVariantLabel: (String) -> String,
 )
 
 val EnglishStrings = MediDeskStrings(
@@ -385,6 +412,39 @@ val EnglishStrings = MediDeskStrings(
     companyNoResultsHint = "Try Square, Beximco, Incepta, Renata, ACME, or Opsonin.",
     companyNoMedicinesTitle = "No medicines matched your filter",
     companyNoMedicinesHint = "Clear the filter text or switch back to All Forms.",
+    labelPerPiece = "Per Piece",
+    labelPerSheet = "Per Sheet",
+    labelPerPack = "Pack",
+    badgeCurrentBrand = "Current",
+    updateAvailableTitle = { tag -> "Update available ($tag)" },
+    updateDownloadInstall = "Download & Install",
+    updateDownloading = { pct -> "Downloading update… $pct%" },
+    updateDownloadingIndeterminate = "Downloading update…",
+    updateVerifying = "Verifying APK & signature…",
+    updateReadyTitle = "Update ready to install",
+    updateInstallNow = "Install Now",
+    updatePermissionTitle = "Allow app installs",
+    updatePermissionBody = "Enable \"Install unknown apps\" for MediDesk in Android Settings to install the downloaded update.",
+    updateOpenSettings = "Allow Installs",
+    updateConflictTitle = "Package Conflict Prevented",
+    updateConflictSignatureBody = { installedSig, incomingSig ->
+        "This update APK is signed with a different key ($incomingSig) than your installed app ($installedSig). Installing it directly would fail with \"package conflicts with an existing package\"."
+    },
+    updateConflictPackageBody = { installedPkg, incomingPkg ->
+        "The downloaded APK package ID ($incomingPkg) does not match the installed app ($installedPkg)."
+    },
+    updateConflictDowngradeBody = { installedVer, incomingVer ->
+        "The downloaded APK ($incomingVer) is older than your installed version ($installedVer). Android blocks downgrades."
+    },
+    updateConflictInvalidApkBody = "The downloaded file is not a valid Android APK package.",
+    updateConflictChecksumBody = "SHA-256 checksum did not match the release manifest. The download may be corrupted or tampered with.",
+    updateConflictBackupTip = "Tip: Export a JSON backup in Settings before uninstalling the current app.",
+    updateTryOtherApk = { name -> "Try $name" },
+    updateUninstallCurrent = "Uninstall Current",
+    updateOpenReleasePage = "Release Page",
+    updateRetryDownload = "Retry",
+    updateVerifiedSha256 = "SHA-256 verified",
+    updateBuildVariantLabel = { variant -> "Build: $variant" },
 )
 
 val BengaliStrings = MediDeskStrings(
@@ -577,6 +637,39 @@ val BengaliStrings = MediDeskStrings(
     companyNoResultsHint = "Square, Beximco, Incepta, Renata বা ACME লিখে খুঁজুন।",
     companyNoMedicinesTitle = "ফিল্টারের সাথে কোনো ওষুধ মেলেনি",
     companyNoMedicinesHint = "সার্চ বক্স মুছুন অথবা সব ধরন নির্বাচন করুন।",
+    labelPerPiece = "প্রতি পিস",
+    labelPerSheet = "প্রতি পাতা",
+    labelPerPack = "প্যাক",
+    badgeCurrentBrand = "বর্তমান",
+    updateAvailableTitle = { tag -> "নতুন আপডেট পাওয়া গেছে ($tag)" },
+    updateDownloadInstall = "ডাউনলোড ও ইনস্টল",
+    updateDownloading = { pct -> "আপডেট ডাউনলোড হচ্ছে… $pct%" },
+    updateDownloadingIndeterminate = "আপডেট ডাউনলোড হচ্ছে…",
+    updateVerifying = "APK ও সিগনেচার যাচাই হচ্ছে…",
+    updateReadyTitle = "আপডেট ইনস্টলের জন্য প্রস্তুত",
+    updateInstallNow = "ইনস্টল করুন",
+    updatePermissionTitle = "অ্যাপ ইনস্টলের অনুমতি দিন",
+    updatePermissionBody = "ডাউনলোড করা আপডেট ইনস্টল করতে অ্যান্ড্রয়েড সেটিংসে MediDesk-এর জন্য \"Install unknown apps\" চালু করুন।",
+    updateOpenSettings = "অনুমতি দিন",
+    updateConflictTitle = "প্যাকেজ কনফ্লিক্ট এড়ানো হয়েছে",
+    updateConflictSignatureBody = { installedSig, incomingSig ->
+        "এই আপডেট APK-টি আপনার ইনস্টল করা অ্যাপের ($installedSig) চেয়ে ভিন্ন কী ($incomingSig) দিয়ে সাইন করা। সরাসরি ইনস্টল করলে \"package conflicts with an existing package\" ত্রুটি দেখাবে।"
+    },
+    updateConflictPackageBody = { installedPkg, incomingPkg ->
+        "ডাউনলোড করা APK-এর প্যাকেজ আইডি ($incomingPkg) ইনস্টল করা অ্যাপের ($installedPkg) সাথে মেলেনি।"
+    },
+    updateConflictDowngradeBody = { installedVer, incomingVer ->
+        "ডাউনলোড করা APK ($incomingVer) আপনার বর্তমান সংস্করণের ($installedVer) চেয়ে পুরোনো।"
+    },
+    updateConflictInvalidApkBody = "ডাউনলোড করা ফাইলটি একটি সঠিক অ্যান্ড্রয়েড APK নয়।",
+    updateConflictChecksumBody = "রিলিজের SHA-256 চেকসামের সাথে ফাইলটি মেলেনি। আবার ডাউনলোড করুন।",
+    updateConflictBackupTip = "টিপস: বর্তমান অ্যাপ আনইনস্টল করার আগে সেটিংস থেকে JSON ব্যাকআপ এক্সপোর্ট করুন।",
+    updateTryOtherApk = { name -> "$name চেষ্টা করুন" },
+    updateUninstallCurrent = "বর্তমান অ্যাপ আনইনস্টল",
+    updateOpenReleasePage = "রিলিজ পেজ",
+    updateRetryDownload = "আবার চেষ্টা করুন",
+    updateVerifiedSha256 = "SHA-256 যাচাইকৃত",
+    updateBuildVariantLabel = { variant -> "বিল্ড: $variant" },
 )
 
 val LocalStrings = staticCompositionLocalOf { EnglishStrings }

@@ -102,11 +102,25 @@ class MediDeskRepository(
         return res
     }
 
-    suspend fun checkAppUpdate(githubRepo: String): AppUpdateCheckResult {
-        val res = appUpdaterClient.checkLatestRelease(githubRepo)
+    suspend fun checkAppUpdate(
+        githubRepo: String,
+        isInstalledDebuggable: Boolean = false,
+    ): AppUpdateCheckResult {
+        val res = appUpdaterClient.checkLatestRelease(githubRepo, isInstalledDebuggable)
         settingsStore.markAppUpdateChecked()
         return res
     }
+
+    suspend fun fetchUpdateSha256Sums(url: String): Map<String, String> =
+        appUpdaterClient.fetchSha256Sums(url)
+
+    suspend fun downloadUpdateApk(
+        url: String,
+        destFile: File,
+        expectedSizeHint: Long = 0L,
+        onProgress: (bytesDownloaded: Long, totalBytes: Long) -> Unit,
+    ): com.example.data.remote.ApkDownloadResult =
+        appUpdaterClient.downloadApkWithProgress(url, destFile, expectedSizeHint, onProgress)
 
     suspend fun checkCatalogManifest(githubRepo: String): RemoteCatalogManifest? {
         val manifest = appUpdaterClient.checkCatalogManifest(githubRepo)

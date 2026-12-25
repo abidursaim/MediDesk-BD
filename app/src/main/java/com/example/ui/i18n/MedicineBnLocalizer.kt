@@ -53,10 +53,19 @@ object MedicineBnLocalizer {
         if (language != AppLanguage.BN) return mrp
         return mrp
             .replace("Est. ~", "প্রায় ")
+            .replace("/sheet", "/পাতা")
+            .replace("/strip", "/পাতা")
+            .replace("/pack", "/প্যাক")
             .replace("/pc", "/পিস")
             .replace("/bottle", "/বোতল")
             .replace("/sachet", "/স্যাশে")
             .replace("/inhaler", "/ইনহেলার")
+            .replace("/vial", "/ভায়াল")
+            .replace("/ampoule", "/অ্যাম্পুল")
+            .replace("/tube", "/টিউব")
+            .replace("/drop", "/ড্রপ")
+            .replace("/spray", "/স্প্রে")
+            .replace("/supp", "/সাপোজিটরি")
             .replace("Price unavailable", "মূল্য অজানা")
     }
 

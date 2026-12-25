@@ -101,6 +101,7 @@ jobs:
             tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore || rm -f debug.keystore
           fi
           if [ ! -s "debug.keystore" ]; then
+            echo "::warning::debug.keystore and debug.keystore.base64 are missing! Generating a fresh random keystore — APKs signed with this key will CONFLICT when installed over previous MediDesk installs."
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -110,6 +111,9 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
+          else
+            echo "Using persistent debug.keystore for update-compatible signing."
+            keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA256:" || true
           fi
 
       - name: Grant gradlew permissions & build Debug APK
@@ -184,8 +188,19 @@ jobs:
           fi
 
           (cd release-apks && sha256sum *.apk > SHA256SUMS.txt)
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          : > release-apks/CERT-FINGERPRINTS.txt
+          for apk in release-apks/*.apk; do
+            echo "=== $(basename "$apk") ===" >> release-apks/CERT-FINGERPRINTS.txt
+            if [ -n "$APKSIGNER" ]; then
+              "$APKSIGNER" verify --print-certs "$apk" 2>&1 | grep -E "SHA-256 digest|certificate DN" >> release-apks/CERT-FINGERPRINTS.txt || true
+            else
+              keytool -printcert -jarfile "$apk" 2>&1 | grep -E "Owner:|SHA256:" >> release-apks/CERT-FINGERPRINTS.txt || true
+            fi
+          done
           ls -lh release-apks/
           cat release-apks/SHA256SUMS.txt
+          cat release-apks/CERT-FINGERPRINTS.txt
 
       - name: Upload Versioned APK Artifacts
         uses: actions/upload-artifact@v4

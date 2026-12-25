@@ -57,6 +57,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,13 +71,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.model.AppUpdateDownloadState
 import com.example.data.model.CachedMedicineRecord
 import com.example.data.model.SearchMode
 import com.example.data.model.ThemeMode
+import com.example.data.remote.ApkUpdateManager
 import com.example.ui.components.AboutDeveloperDialog
 import com.example.ui.components.AiChatbotScreen
+import com.example.ui.components.AppUpdateConflictDialog
 import com.example.ui.components.DisclaimerFooter
 import com.example.ui.components.MediDeskTopBar
 import com.example.ui.components.MedicineDetailView
@@ -93,6 +100,7 @@ import com.example.ui.viewmodel.VariantSearchUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -118,13 +126,70 @@ fun MediDeskApp(
     }
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var aboutDialogVisible by remember { mutableStateOf(false) }
 
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshInstallPermissionState()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.toastEvents.collect { msg ->
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    val openReleasePage: (String) -> Unit = { url ->
+        if (url.isNotBlank()) {
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+            }.onFailure {
+                viewModel.notifyMessage("Unable to open release link.")
+            }
+        }
+    }
+
+    val openInstallPermissionSettings: () -> Unit = {
+        runCatching {
+            context.startActivity(ApkUpdateManager.createUnknownAppSourcesIntent(context))
+        }.onFailure {
+            viewModel.notifyMessage("Unable to open install permission settings.")
+        }
+    }
+
+    val installDownloadedApk: (String) -> Unit = { apkPath ->
+        val apkFile = File(apkPath)
+        when {
+            !apkFile.exists() -> {
+                viewModel.notifyMessage("Downloaded APK file was removed. Please download again.")
+                viewModel.resetUpdateDownloadState()
+            }
+            !ApkUpdateManager.canRequestPackageInstalls(context) -> {
+                openInstallPermissionSettings()
+            }
+            else -> {
+                runCatching {
+                    context.startActivity(ApkUpdateManager.createInstallIntent(context, apkFile))
+                }.onFailure { err ->
+                    viewModel.notifyMessage("Unable to launch installer: ${err.message ?: "Unknown error"}")
+                }
+            }
+        }
+    }
+
+    val uninstallCurrentApp: () -> Unit = {
+        runCatching {
+            context.startActivity(ApkUpdateManager.createUninstallCurrentIntent(context))
+        }.onFailure {
+            viewModel.notifyMessage("Unable to open uninstall screen.")
         }
     }
 
@@ -361,6 +426,7 @@ fun MediDeskApp(
                                                 bookmarkedMedicines = uiState.bookmarkedMedicines,
                                                 settings = uiState.settings,
                                                 appUpdateInfo = uiState.appUpdateInfo,
+                                                appUpdateDownloadState = uiState.appUpdateDownloadState,
                                                 isSyncingDb = uiState.isSyncingDb,
                                                 showQuickAccessStrip = !isWideScreen,
                                                 onSelectDashboardAction = { viewModel.selectDashboardAction(it) },
@@ -382,13 +448,11 @@ fun MediDeskApp(
                                                 onOpenSettings = { viewModel.openSettings() },
                                                 onSyncDbNow = { viewModel.syncDatabaseNow() },
                                                 onOpenAbout = { aboutDialogVisible = true },
-                                                onDownloadUpdate = { url ->
-                                                    runCatching {
-                                                        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
-                                                    }.onFailure {
-                                                        viewModel.notifyMessage("Unable to open download link.")
-                                                    }
-                                                },
+                                                onStartInAppUpdate = { asset -> viewModel.startInAppUpdateDownload(asset) },
+                                                onCancelInAppUpdate = { viewModel.cancelUpdateDownload() },
+                                                onInstallDownloadedApk = installDownloadedApk,
+                                                onOpenInstallPermissionSettings = openInstallPermissionSettings,
+                                                onOpenReleasePage = openReleasePage,
                                                 onDismissUpdateBanner = { viewModel.dismissAppUpdateBanner() },
                                             )
                                             Spacer(modifier = Modifier.height(10.dp))
@@ -411,9 +475,17 @@ fun MediDeskApp(
                     isCheckingAppUpdate = uiState.isCheckingAppUpdate,
                     isSyncingDb = uiState.isSyncingDb,
                     isUpdatingAi = uiState.isUpdatingAi,
+                    appUpdateInfo = uiState.appUpdateInfo,
+                    appUpdateDownloadState = uiState.appUpdateDownloadState,
                     onDismiss = { viewModel.closeSettings() },
                     onSave = { viewModel.saveSettings(it) },
                     onCheckAppUpdateNow = { repo -> viewModel.checkAppUpdatesNow(repo) },
+                    onStartInAppUpdate = { asset -> viewModel.startInAppUpdateDownload(asset) },
+                    onCancelInAppUpdate = { viewModel.cancelUpdateDownload() },
+                    onInstallDownloadedApk = installDownloadedApk,
+                    onOpenInstallPermissionSettings = openInstallPermissionSettings,
+                    onOpenReleasePage = openReleasePage,
+                    onDismissUpdateBanner = { viewModel.dismissAppUpdateBanner() },
                     onSyncDbNow = { repo -> viewModel.syncDatabaseNow(repo) },
                     onUpdateAiNow = { viewModel.updateAiModelsNow() },
                     onExportJson = {
@@ -425,6 +497,17 @@ fun MediDeskApp(
                     },
                     onVerifyOfflineDb = { viewModel.verifyOfflineDatabase() },
                     onClearCache = { viewModel.clearAllCache() },
+                )
+            }
+
+            val conflictState = uiState.appUpdateDownloadState as? AppUpdateDownloadState.ConflictDetected
+            if (conflictState != null) {
+                AppUpdateConflictDialog(
+                    conflict = conflictState,
+                    onTryAlternateAsset = { alt -> viewModel.startInAppUpdateDownload(alt) },
+                    onUninstallCurrent = uninstallCurrentApp,
+                    onOpenReleasePage = openReleasePage,
+                    onDismiss = { viewModel.resetUpdateDownloadState() },
                 )
             }
 
@@ -538,11 +621,11 @@ private fun SidebarRecordRow(
 ) {
     val semantic = LocalMediDeskColors.current
     Surface(
-        color = if (isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.background,
-        shape = RoundedCornerShape(10.dp),
+        color = if (isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(14.dp),
         border = BorderStroke(
             width = 1.dp,
-            color = if (isActive) MaterialTheme.colorScheme.primary else semantic.cardBorder,
+            color = if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else semantic.cardBorder,
         ),
         modifier = Modifier
             .fillMaxWidth()

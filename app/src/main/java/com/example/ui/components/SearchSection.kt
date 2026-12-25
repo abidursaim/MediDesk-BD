@@ -63,8 +63,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -78,9 +81,11 @@ import com.example.data.local.OfflineCatalogDatabase
 import com.example.data.model.AiGuidedMedicineItem
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
+import com.example.data.model.AppUpdateDownloadState
 import com.example.data.model.AppUpdateInfo
 import com.example.data.model.CachedMedicineRecord
 import com.example.data.model.CompanySummary
+import com.example.data.model.ReleaseApkAsset
 import com.example.data.model.SearchMode
 import com.example.data.model.VariantSuggestion
 import com.example.ui.i18n.LocalStrings
@@ -88,6 +93,7 @@ import com.example.ui.i18n.MedicineBnLocalizer
 import com.example.ui.theme.BookmarkGold
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalMediDeskColors
+import com.example.ui.util.MedicinePriceFormatter
 import com.example.ui.viewmodel.AiSearchUiState
 import com.example.ui.viewmodel.CompanyBrowseUiState
 import com.example.ui.viewmodel.VariantSearchUiState
@@ -152,6 +158,7 @@ fun SearchHeaderAndResults(
     bookmarkedMedicines: List<CachedMedicineRecord>,
     settings: AppSettings,
     appUpdateInfo: AppUpdateInfo?,
+    appUpdateDownloadState: AppUpdateDownloadState,
     isSyncingDb: Boolean,
     showQuickAccessStrip: Boolean,
     onSelectDashboardAction: (SearchMode) -> Unit,
@@ -173,7 +180,11 @@ fun SearchHeaderAndResults(
     onOpenSettings: () -> Unit,
     onSyncDbNow: () -> Unit,
     onOpenAbout: () -> Unit,
-    onDownloadUpdate: (String) -> Unit,
+    onStartInAppUpdate: (ReleaseApkAsset?) -> Unit,
+    onCancelInAppUpdate: () -> Unit,
+    onInstallDownloadedApk: (String) -> Unit,
+    onOpenInstallPermissionSettings: () -> Unit,
+    onOpenReleasePage: (String) -> Unit,
     onDismissUpdateBanner: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -204,73 +215,67 @@ fun SearchHeaderAndResults(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Optional GitHub APK Update Banner
+        // In-App GitHub APK Update Banner with download progress, verification & conflict handling
         if (appUpdateInfo?.hasUpdate == true) {
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("app_update_banner"),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (strings.language == AppLanguage.BN) {
-                                "নতুন আপডেট পাওয়া গেছে (${appUpdateInfo.latestTag})"
-                            } else {
-                                "Update available (${appUpdateInfo.latestTag})"
-                            },
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                        Text(
-                            text = "v${appUpdateInfo.currentVersion} → ${appUpdateInfo.latestTag}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
-                        )
-                    }
-                    Button(
-                        onClick = {
-                            if (appUpdateInfo.downloadUrl.isNotBlank()) {
-                                onDownloadUpdate(appUpdateInfo.downloadUrl)
-                            }
-                        },
-                        enabled = appUpdateInfo.downloadUrl.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.secondary,
-                            contentColor = MaterialTheme.colorScheme.onSecondary,
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                    ) {
-                        Text(if (strings.language == AppLanguage.BN) "ডাউনলোড" else "Download")
-                    }
-                    IconButton(onClick = onDismissUpdateBanner) {
-                        Icon(
-                            imageVector = Icons.Rounded.Clear,
-                            contentDescription = strings.settingsClose,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
+            InAppUpdateBanner(
+                updateInfo = appUpdateInfo,
+                downloadState = appUpdateDownloadState,
+                onStartDownload = onStartInAppUpdate,
+                onCancelDownload = onCancelInAppUpdate,
+                onInstallApk = onInstallDownloadedApk,
+                onOpenInstallPermissionSettings = onOpenInstallPermissionSettings,
+                onOpenReleasePage = onOpenReleasePage,
+                onDismiss = onDismissUpdateBanner,
+            )
         }
 
         // Dashboard Header & Offline DB Status + Dashboard Update Button
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val glowPrimary = MaterialTheme.colorScheme.primary.copy(alpha = if (semantic.isDark) 0.14f else 0.09f)
+        val glowSecondary = MaterialTheme.colorScheme.secondary.copy(alpha = if (semantic.isDark) 0.12f else 0.09f)
+        val glowTertiary = MaterialTheme.colorScheme.tertiary.copy(alpha = if (semantic.isDark) 0.10f else 0.08f)
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, semantic.subtleDivider),
+            tonalElevation = if (semantic.isDark) 1.dp else 0.dp,
+            shadowElevation = if (semantic.isDark) 0.dp else 2.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawBehind {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(glowPrimary, Color.Transparent),
+                                center = Offset(size.width * 0.92f, size.height * 0.15f),
+                                radius = size.maxDimension * 0.55f,
+                            ),
+                            radius = size.maxDimension * 0.55f,
+                            center = Offset(size.width * 0.92f, size.height * 0.15f),
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(glowSecondary, Color.Transparent),
+                                center = Offset(size.width * 0.08f, size.height * 0.95f),
+                                radius = size.maxDimension * 0.44f,
+                            ),
+                            radius = size.maxDimension * 0.44f,
+                            center = Offset(size.width * 0.08f, size.height * 0.95f),
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(glowTertiary, Color.Transparent),
+                                center = Offset(size.width * 0.58f, size.height * 0.92f),
+                                radius = size.maxDimension * 0.34f,
+                            ),
+                            radius = size.maxDimension * 0.34f,
+                            center = Offset(size.width * 0.58f, size.height * 0.92f),
+                        )
+                    }
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -367,6 +372,7 @@ fun SearchHeaderAndResults(
                         )
                     }
                 }
+            }
             }
         }
 
@@ -472,7 +478,7 @@ fun SearchHeaderAndResults(
                     },
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(20.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = MaterialTheme.colorScheme.primary,
                         unfocusedBorderColor = semantic.cardBorder,
@@ -947,7 +953,7 @@ private fun DashboardBigActionGrid(
                 Surface(
                     onClick = onOpenSettings,
                     color = semantic.cautionBg,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(18.dp),
                     border = BorderStroke(1.dp, semantic.cautionText.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1011,18 +1017,20 @@ private fun BigDashboardButton(
         onClick = onClick,
         enabled = enabled,
         color = resolvedSurface,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         border = BorderStroke(
             width = 1.dp,
             color = if (enabled) semantic.cardBorder else semantic.subtleDivider,
         ),
+        tonalElevation = if (enabled && semantic.isDark) 1.dp else 0.dp,
+        shadowElevation = if (enabled && !semantic.isDark) 2.dp else 0.dp,
         modifier = modifier
             .fillMaxWidth()
             .testTag(testTag),
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1031,9 +1039,22 @@ private fun BigDashboardButton(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(resolvedAccentBg),
+                        .size(50.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            if (enabled) {
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        resolvedAccentBg,
+                                        resolvedAccentColor.copy(alpha = 0.16f),
+                                    ),
+                                )
+                            } else {
+                                Brush.linearGradient(
+                                    colors = listOf(resolvedAccentBg, resolvedAccentBg),
+                                )
+                            },
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -1049,6 +1070,13 @@ private fun BigDashboardButton(
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                         modifier = Modifier.size(16.dp),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
@@ -1135,8 +1163,10 @@ private fun CompanyDashboardButton(
     Surface(
         onClick = onClick,
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         border = BorderStroke(1.dp, semantic.cardBorder),
+        tonalElevation = if (semantic.isDark) 1.dp else 0.dp,
+        shadowElevation = if (semantic.isDark) 0.dp else 2.dp,
         modifier = modifier
             .fillMaxWidth()
             .testTag(testTag),
@@ -1148,15 +1178,22 @@ private fun CompanyDashboardButton(
         ) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
+                    .size(50.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.tertiaryContainer,
+                                MaterialTheme.colorScheme.primaryContainer,
+                            ),
+                        ),
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Business,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = MaterialTheme.colorScheme.tertiary,
                     modifier = Modifier.size(26.dp),
                 )
             }
@@ -1201,8 +1238,16 @@ internal fun VariantRow(
 ) {
     val strings = LocalStrings.current
     val localizedForm = MedicineBnLocalizer.localizeDosageForm(variant.dosageForm, strings.language)
-    val localizedPrice = variant.approxMrpBdt?.let {
-        MedicineBnLocalizer.localizePrice(it, strings.language)
+    val priceBreakdown = remember(variant.approxMrpBdt, variant.packInfo, variant.dosageForm, strings.language) {
+        MedicinePriceFormatter.parse(
+            rawPrice = variant.approxMrpBdt,
+            rawPackInfo = variant.packInfo,
+            dosageForm = variant.dosageForm,
+            language = strings.language,
+        )
+    }
+    val sheetLabel = remember(priceBreakdown, strings.language) {
+        priceBreakdown?.formatCompactSheetLabel(strings.language)
     }
 
     Row(
@@ -1245,24 +1290,53 @@ internal fun VariantRow(
         }
 
         Spacer(modifier = Modifier.width(8.dp))
-        if (showPrices && !localizedPrice.isNullOrBlank()) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                shape = RoundedCornerShape(8.dp),
+        if (showPrices && priceBreakdown != null && priceBreakdown.hasAnyPrice) {
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Text(
-                    text = localizedPrice,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontFamily = if (strings.language == AppLanguage.EN) {
-                            JetBrainsMonoFamily
-                        } else {
-                            MaterialTheme.typography.labelMedium.fontFamily
-                        },
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                )
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(9.dp),
+                ) {
+                    Text(
+                        text = priceBreakdown.primaryDisplay,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = if (strings.language == AppLanguage.EN) {
+                                JetBrainsMonoFamily
+                            } else {
+                                MaterialTheme.typography.labelMedium.fontFamily
+                            },
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+                if (!sheetLabel.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(7.dp),
+                    ) {
+                        Text(
+                            text = sheetLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = if (strings.language == AppLanguage.EN) {
+                                    JetBrainsMonoFamily
+                                } else {
+                                    MaterialTheme.typography.labelSmall.fontFamily
+                                },
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                .testTag("${testTagPrefix}_sheet_price_$index"),
+                        )
+                    }
+                }
             }
             Spacer(modifier = Modifier.width(6.dp))
         }

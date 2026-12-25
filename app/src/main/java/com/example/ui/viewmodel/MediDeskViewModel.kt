@@ -15,6 +15,7 @@ import com.example.data.model.AiGuidedResponse
 import com.example.data.model.AlternativeBrand
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
+import com.example.data.model.AppUpdateDownloadState
 import com.example.data.model.AppUpdateInfo
 import com.example.data.model.CachedMedicineRecord
 import com.example.data.model.CachedVariantQueryResult
@@ -22,10 +23,13 @@ import com.example.data.model.CompanySummary
 import com.example.data.model.LookupError
 import com.example.data.model.ModelPreset
 import com.example.data.model.OpenRouterPresets
+import com.example.data.model.ReleaseApkAsset
 import com.example.data.model.SearchMode
 import com.example.data.model.ThemeMode
 import com.example.data.model.VariantSuggestion
 import com.example.data.remote.ApiResult
+import com.example.data.remote.ApkDownloadResult
+import com.example.data.remote.ApkUpdateManager
 import com.example.data.remote.AppUpdateCheckResult
 import com.example.data.repository.MediDeskRepository
 import com.example.data.repository.RepoResult
@@ -98,6 +102,7 @@ data class MediDeskUiState(
     val modelPresets: List<ModelPreset> = OpenRouterPresets.presets,
     val syncMetadata: SyncMetadata = SyncMetadata(),
     val appUpdateInfo: AppUpdateInfo? = null,
+    val appUpdateDownloadState: AppUpdateDownloadState = AppUpdateDownloadState.Idle,
     val isCheckingAppUpdate: Boolean = false,
     val isSyncingDb: Boolean = false,
     val isUpdatingAi: Boolean = false,
@@ -146,6 +151,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     private val _chatError = MutableStateFlow<LookupError?>(null)
     private val _catalogStats = MutableStateFlow(CatalogStats())
     private val _appUpdateInfo = MutableStateFlow<AppUpdateInfo?>(null)
+    private val _appUpdateDownloadState = MutableStateFlow<AppUpdateDownloadState>(AppUpdateDownloadState.Idle)
     private val _isCheckingAppUpdate = MutableStateFlow(false)
     private val _isSyncingDb = MutableStateFlow(false)
     private val _isUpdatingAi = MutableStateFlow(false)
@@ -256,8 +262,9 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         metaSliceFlow,
         disclaimerDismissedState,
         _companyBrowse,
-    ) { meta, dismissed, companyBrowse ->
-        Triple(meta, dismissed, companyBrowse)
+        _appUpdateDownloadState,
+    ) { meta, dismissed, companyBrowse, downloadState ->
+        ExtraMetaSlice(meta, dismissed, companyBrowse, downloadState)
     }
 
     val uiState: StateFlow<MediDeskUiState> = combine(
@@ -266,7 +273,8 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         updateSliceFlow,
         cacheSliceFlow,
         uiWithExtraMeta,
-    ) { search, ai, update, cache, (meta, disclaimerDismissed, companyBrowse) ->
+    ) { search, ai, update, cache, extra ->
+        val meta = extra.meta
         MediDeskUiState(
             searchQuery = search.query,
             searchMode = search.mode,
@@ -287,14 +295,15 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             modelPresets = meta.models,
             syncMetadata = meta.syncMeta,
             appUpdateInfo = update.appUpdateInfo,
+            appUpdateDownloadState = extra.updateDownloadState,
             isCheckingAppUpdate = update.checkingApp,
             isSyncingDb = update.syncingDb,
             isUpdatingAi = update.updatingAi,
             settingsDialogVisible = meta.settingsVisible,
             isRefreshingDetail = meta.refreshingDetail,
             alternativeFilter = cache.altFilter,
-            disclaimerDismissed = disclaimerDismissed,
-            companyBrowse = companyBrowse,
+            disclaimerDismissed = extra.disclaimerDismissed,
+            companyBrowse = extra.companyBrowse,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -308,6 +317,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     private var companyMedicineJob: Job? = null
     private var detailJob: Job? = null
     private var chatJob: Job? = null
+    private var updateDownloadJob: Job? = null
     private var lastSelectedVariant: VariantSuggestion? = null
     private var lastSelectedCacheKey: String? = null
     private var lastOpenedFromGeneric: Boolean = false
@@ -328,7 +338,8 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             val oneDayMs = 24 * 60 * 60 * 1000L
 
             if (settings.autoCheckAppUpdates && now - meta.lastAppUpdateCheckAt > oneDayMs) {
-                when (val res = repository.checkAppUpdate(settings.githubRepo)) {
+                val isDebug = ApkUpdateManager.isInstalledDebuggable(getApplication())
+                when (val res = repository.checkAppUpdate(settings.githubRepo, isInstalledDebuggable = isDebug)) {
                     is AppUpdateCheckResult.Success -> {
                         if (res.info.hasUpdate) _appUpdateInfo.value = res.info
                     }
@@ -891,6 +902,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             approxMrpBdt = alternative.approxMrpBdt.takeUnless {
                 it.equals("Price unavailable", ignoreCase = true)
             },
+            packInfo = alternative.packInfo,
             dar = alternative.dar,
         )
         selectVariantInternal(
@@ -1140,9 +1152,10 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     fun checkAppUpdatesNow(repoOverride: String? = null) {
         if (_isCheckingAppUpdate.value) return
         val repo = (repoOverride ?: settingsState.value.githubRepo).trim()
+        val isDebug = ApkUpdateManager.isInstalledDebuggable(getApplication())
         viewModelScope.launch {
             _isCheckingAppUpdate.value = true
-            when (val res = repository.checkAppUpdate(repo)) {
+            when (val res = repository.checkAppUpdate(repo, isInstalledDebuggable = isDebug)) {
                 is AppUpdateCheckResult.Success -> {
                     _appUpdateInfo.value = res.info
                     if (res.info.hasUpdate) {
@@ -1159,7 +1172,134 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun startInAppUpdateDownload(assetOverride: ReleaseApkAsset? = null) {
+        val info = _appUpdateInfo.value ?: return
+        val targetAsset = assetOverride ?: info.apkAssets.firstOrNull {
+            it.name == info.selectedAssetName
+        } ?: info.apkAssets.firstOrNull()
+        val downloadUrl = targetAsset?.downloadUrl ?: info.downloadUrl
+        val assetName = targetAsset?.name
+            ?: info.selectedAssetName
+            ?: "MediDesk-${info.latestTag}.apk"
+        val safeFileName = ApkUpdateManager.sanitizeFileName(assetName)
+        val sizeHint = targetAsset?.sizeBytes ?: info.selectedAssetSizeBytes
+
+        if (downloadUrl.isBlank()) {
+            _appUpdateDownloadState.value = AppUpdateDownloadState.Error(
+                message = "No APK download link found in this release.",
+                releaseUrl = info.htmlUrl,
+            )
+            return
+        }
+
+        updateDownloadJob?.cancel()
+        val appContext = getApplication<Application>()
+        val cacheDir = ApkUpdateManager.getUpdatesCacheDir(appContext)
+        val destFile = File(cacheDir, safeFileName)
+
+        _appUpdateDownloadState.value = AppUpdateDownloadState.Downloading(
+            assetName = assetName,
+            progress = if (sizeHint > 0L) 0f else null,
+            bytesDownloaded = 0L,
+            totalBytes = sizeHint,
+        )
+
+        updateDownloadJob = viewModelScope.launch {
+            val shaMap = if (!info.sha256SumsUrl.isNullOrBlank()) {
+                repository.fetchUpdateSha256Sums(info.sha256SumsUrl)
+            } else {
+                emptyMap()
+            }
+
+            when (val result = repository.downloadUpdateApk(
+                url = downloadUrl,
+                destFile = destFile,
+                expectedSizeHint = sizeHint,
+                onProgress = { bytesRead, total ->
+                    val frac = if (total > 0L) (bytesRead.toFloat() / total.toFloat()).coerceIn(0f, 1f) else null
+                    _appUpdateDownloadState.value = AppUpdateDownloadState.Downloading(
+                        assetName = assetName,
+                        progress = frac,
+                        bytesDownloaded = bytesRead,
+                        totalBytes = total,
+                    )
+                },
+            )) {
+                is ApkDownloadResult.Error -> {
+                    _appUpdateDownloadState.value = AppUpdateDownloadState.Error(
+                        message = result.message,
+                        releaseUrl = info.htmlUrl,
+                    )
+                }
+                is ApkDownloadResult.Success -> {
+                    _appUpdateDownloadState.value = AppUpdateDownloadState.Verifying(assetName)
+                    ApkUpdateManager.cleanupOldApks(appContext, keepFile = result.file)
+
+                    val expectedHash = shaMap[assetName]
+                        ?: shaMap.entries.firstOrNull { it.key.equals(assetName, ignoreCase = true) }?.value
+                    val actualHash = ApkUpdateManager.computeFileSha256(result.file)
+                    val installedSummary = ApkUpdateManager.getInstalledPackageSummary(appContext)
+                    val incomingSummary = ApkUpdateManager.inspectDownloadedApk(appContext, result.file)
+                    val alternateAsset = info.apkAssets.firstOrNull { !it.name.equals(assetName, ignoreCase = true) }
+
+                    val verifiedState = ApkUpdateManager.verifyCompatibility(
+                        installed = installedSummary,
+                        incoming = incomingSummary,
+                        apkFilePath = result.file.absolutePath,
+                        assetName = assetName,
+                        expectedSha256 = expectedHash,
+                        actualSha256 = actualHash,
+                        alternateAsset = alternateAsset,
+                        releaseUrl = info.htmlUrl,
+                    )
+
+                    if (verifiedState is AppUpdateDownloadState.ReadyToInstall &&
+                        !ApkUpdateManager.canRequestPackageInstalls(appContext)
+                    ) {
+                        _appUpdateDownloadState.value = AppUpdateDownloadState.PermissionRequired(
+                            apkFilePath = verifiedState.apkFilePath,
+                            assetName = verifiedState.assetName,
+                            versionName = verifiedState.versionName,
+                            versionCode = verifiedState.versionCode,
+                            sha256Verified = verifiedState.sha256Verified,
+                        )
+                    } else {
+                        _appUpdateDownloadState.value = verifiedState
+                    }
+                }
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        _appUpdateDownloadState.value = AppUpdateDownloadState.Idle
+    }
+
+    fun resetUpdateDownloadState() {
+        _appUpdateDownloadState.value = AppUpdateDownloadState.Idle
+    }
+
+    fun refreshInstallPermissionState() {
+        val current = _appUpdateDownloadState.value
+        if (current is AppUpdateDownloadState.PermissionRequired &&
+            ApkUpdateManager.canRequestPackageInstalls(getApplication())
+        ) {
+            _appUpdateDownloadState.value = AppUpdateDownloadState.ReadyToInstall(
+                apkFilePath = current.apkFilePath,
+                assetName = current.assetName,
+                versionName = current.versionName,
+                versionCode = current.versionCode,
+                sha256Verified = current.sha256Verified,
+            )
+        }
+    }
+
     fun dismissAppUpdateBanner() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        _appUpdateDownloadState.value = AppUpdateDownloadState.Idle
         _appUpdateInfo.value = null
     }
 
@@ -1348,4 +1488,11 @@ private data class MetaSlice(
     val syncMeta: SyncMetadata,
     val settingsVisible: Boolean,
     val refreshingDetail: Boolean,
+)
+
+private data class ExtraMetaSlice(
+    val meta: MetaSlice,
+    val disclaimerDismissed: Boolean?,
+    val companyBrowse: CompanyBrowseUiState,
+    val updateDownloadState: AppUpdateDownloadState,
 )

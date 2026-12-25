@@ -207,18 +207,32 @@ private fun CompanyDirectorySection(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
+                            val avatarPalette = when (company.companyId % 3) {
+                                0 -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+                                1 -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+                                else -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+                            }
+                            val monogram = remember(company.name) {
+                                company.name
+                                    .split(Regex("""\s+"""))
+                                    .filter { it.isNotBlank() && it.first().isLetterOrDigit() }
+                                    .take(2)
+                                    .map { it.first().uppercaseChar() }
+                                    .joinToString("")
+                                    .ifEmpty { "MD" }
+                            }
                             Box(
                                 modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(11.dp))
-                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)),
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(avatarPalette.first),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Business,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp),
+                                Text(
+                                    text = monogram,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = avatarPalette.second,
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
@@ -325,13 +339,13 @@ private fun SelectedCompanyMedicinesSection(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(24.dp))
                 .background(
                     Brush.linearGradient(
                         colors = listOf(semantic.heroStart, semantic.heroEnd),
                     ),
                 )
-                .padding(18.dp),
+                .padding(20.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(

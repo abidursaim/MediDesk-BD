@@ -133,7 +133,7 @@ class OfflineCatalogDatabase(private val context: Context) {
             val containsArg = "%$escapedQ%"
 
             val sql = """
-                SELECT b.id, b.brand_name, g.name, b.strength, b.form, c.name, b.price, b.dar, b.generic_id
+                SELECT b.id, b.brand_name, g.name, b.strength, b.form, c.name, b.price, b.dar, b.generic_id, b.pack_info
                 FROM brands b
                 JOIN generics g ON b.generic_id = g.id
                 JOIN companies c ON b.company_id = c.id
@@ -170,7 +170,7 @@ class OfflineCatalogDatabase(private val context: Context) {
             val containsArg = "%$escapedQ%"
 
             val sql = """
-                SELECT b.id, b.brand_name, g.name, b.strength, b.form, c.name, b.price, b.dar, b.generic_id
+                SELECT b.id, b.brand_name, g.name, b.strength, b.form, c.name, b.price, b.dar, b.generic_id, b.pack_info
                 FROM brands b
                 JOIN generics g ON b.generic_id = g.id
                 JOIN companies c ON b.company_id = c.id
@@ -335,7 +335,7 @@ class OfflineCatalogDatabase(private val context: Context) {
         queryArgs.add(offset.toString())
 
         val sql = """
-            SELECT b.id, b.brand_name, g.name, b.strength, b.form, c.name, b.price, b.dar, b.generic_id
+            SELECT b.id, b.brand_name, g.name, b.strength, b.form, c.name, b.price, b.dar, b.generic_id, b.pack_info
             FROM brands b
             JOIN generics g ON b.generic_id = g.id
             JOIN companies c ON b.company_id = c.id
@@ -434,6 +434,7 @@ class OfflineCatalogDatabase(private val context: Context) {
                         approxMrpBdt = cur.getString(6)?.takeIf { it.isNotBlank() },
                         dar = cur.getString(7)?.takeIf { it.isNotBlank() },
                         catalogGenericId = cur.getInt(8),
+                        packInfo = if (cur.columnCount > 9) cur.getString(9)?.takeIf { it.isNotBlank() } else null,
                     ),
                 )
             }
@@ -473,7 +474,8 @@ class OfflineCatalogDatabase(private val context: Context) {
                 c.name,
                 b.price,
                 b.dar,
-                b.generic_id
+                b.generic_id,
+                b.pack_info
             FROM brands b
             JOIN generics g ON b.generic_id = g.id
             JOIN companies c ON b.company_id = c.id
@@ -524,6 +526,7 @@ class OfflineCatalogDatabase(private val context: Context) {
                         approxMrpBdt = cur.getString(6)?.takeIf { it.isNotBlank() },
                         dar = cur.getString(7)?.takeIf { it.isNotBlank() },
                         catalogGenericId = cur.getInt(8),
+                        packInfo = cur.getString(9)?.takeIf { it.isNotBlank() },
                     ),
                 )
             }
@@ -577,7 +580,8 @@ class OfflineCatalogDatabase(private val context: Context) {
                 c.name,
                 b.price,
                 b.dar,
-                b.generic_id
+                b.generic_id,
+                b.pack_info
             FROM brands b
             JOIN generics g ON b.generic_id = g.id
             JOIN companies c ON b.company_id = c.id
@@ -600,6 +604,7 @@ class OfflineCatalogDatabase(private val context: Context) {
                         approxMrpBdt = cur.getString(6)?.takeIf { it.isNotBlank() },
                         dar = cur.getString(7)?.takeIf { it.isNotBlank() },
                         catalogGenericId = cur.getInt(8),
+                        packInfo = cur.getString(9)?.takeIf { it.isNotBlank() },
                     ),
                 )
             }
@@ -658,7 +663,7 @@ class OfflineCatalogDatabase(private val context: Context) {
         val altFilterArg = if (strengthNorm.isNotBlank()) strengthNorm else brandRow.formNorm
         db.rawQuery(
             """
-            SELECT b.brand_name, b.strength, b.form, c.name, b.price, b.dar
+            SELECT b.brand_name, b.strength, b.form, c.name, b.price, b.dar, b.pack_info
             FROM brands b
             JOIN companies c ON b.company_id = c.id
             WHERE $altFilterClause
@@ -685,12 +690,14 @@ class OfflineCatalogDatabase(private val context: Context) {
                 val company = cur.getString(3).orEmpty()
                 val price = cur.getString(4).orEmpty()
                 val dar = cur.getString(5).orEmpty()
+                val packInfo = cur.getString(6).orEmpty()
                 alternatives.add(
                     AlternativeBrand(
                         brandName = bName,
                         strengthAndForm = listOf(str, form).filter { it.isNotBlank() }.joinToString(" "),
                         company = company,
                         approxMrpBdt = if (price.isNotBlank()) price else "Price unavailable",
+                        packInfo = packInfo.takeIf { it.isNotBlank() },
                         priceUncertain = price.isBlank(),
                         dar = dar.takeIf { it.isNotBlank() },
                     ),
@@ -719,6 +726,8 @@ class OfflineCatalogDatabase(private val context: Context) {
             pregnancyCategory = pregnancyCategory.takeIf { it.isNotBlank() },
             sideEffects = sideEffect.takeIf { it.isNotBlank() }?.take(420),
             contraindications = contraIndication.ifBlank { precaution }.takeIf { it.isNotBlank() }?.take(420),
+            approxMrpBdt = brandRow.price.takeIf { it.isNotBlank() },
+            packInfo = brandRow.packInfo.takeIf { it.isNotBlank() },
         )
 
         val now = System.currentTimeMillis()
@@ -738,7 +747,7 @@ class OfflineCatalogDatabase(private val context: Context) {
 
     private fun findBrandRow(db: SQLiteDatabase, variant: VariantSuggestion): BrandRow? {
         val baseSelect = """
-            SELECT b.id, b.brand_name, b.generic_id, g.name, b.strength, b.strength_norm, b.form, b.form_norm, b.dar
+            SELECT b.id, b.brand_name, b.generic_id, g.name, b.strength, b.strength_norm, b.form, b.form_norm, b.dar, b.price, b.pack_info
             FROM brands b JOIN generics g ON b.generic_id = g.id
         """.trimIndent()
         if (variant.catalogBrandId != null && variant.catalogBrandId > 0) {
@@ -794,6 +803,8 @@ class OfflineCatalogDatabase(private val context: Context) {
         form = getString(6).orEmpty(),
         formNorm = getString(7).orEmpty(),
         dar = getString(8).orEmpty(),
+        price = getString(9).orEmpty(),
+        packInfo = getString(10).orEmpty(),
     )
 
     private fun splitUses(indication: String): List<String> {
@@ -888,6 +899,8 @@ class OfflineCatalogDatabase(private val context: Context) {
         val form: String,
         val formNorm: String,
         val dar: String,
+        val price: String = "",
+        val packInfo: String = "",
     )
 
     companion object {

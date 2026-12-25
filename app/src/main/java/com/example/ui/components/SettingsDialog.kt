@@ -84,8 +84,11 @@ import com.example.data.local.CatalogStats
 import com.example.data.local.SyncMetadata
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
+import com.example.data.model.AppUpdateDownloadState
+import com.example.data.model.AppUpdateInfo
 import com.example.data.model.FontScaleMode
 import com.example.data.model.ModelPreset
+import com.example.data.model.ReleaseApkAsset
 import com.example.data.model.ThemeMode
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -103,9 +106,17 @@ fun SettingsDialog(
     isCheckingAppUpdate: Boolean,
     isSyncingDb: Boolean,
     isUpdatingAi: Boolean,
+    appUpdateInfo: AppUpdateInfo? = null,
+    appUpdateDownloadState: AppUpdateDownloadState = AppUpdateDownloadState.Idle,
     onDismiss: () -> Unit,
     onSave: (AppSettings) -> Unit,
     onCheckAppUpdateNow: (String) -> Unit,
+    onStartInAppUpdate: (ReleaseApkAsset?) -> Unit = {},
+    onCancelInAppUpdate: () -> Unit = {},
+    onInstallDownloadedApk: (String) -> Unit = {},
+    onOpenInstallPermissionSettings: () -> Unit = {},
+    onOpenReleasePage: (String) -> Unit = {},
+    onDismissUpdateBanner: () -> Unit = {},
     onSyncDbNow: (String) -> Unit,
     onUpdateAiNow: () -> Unit,
     onExportJson: () -> Unit,
@@ -149,7 +160,7 @@ fun SettingsDialog(
     ) {
         Surface(
             color = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(26.dp),
             border = BorderStroke(1.dp, semantic.cardBorder),
             modifier = Modifier
                 .fillMaxWidth()
@@ -170,14 +181,20 @@ fun SettingsDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.app_logo),
-                            contentDescription = strings.appName,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(8.dp)),
-                        )
+                        Surface(
+                            color = semantic.logoBackdrop,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = if (semantic.isDark) 0.3f else 0.14f)),
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.app_logo),
+                                contentDescription = strings.appName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(12.dp)),
+                            )
+                        }
                         Column {
                             Text(
                                 text = strings.settingsTitle,
@@ -762,19 +779,52 @@ fun SettingsDialog(
                     // 3. App, Database & AI Updates
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.SystemUpdate,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = strings.settingsUpdatesTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = strings.settingsUpdatesTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.testTag("settings_installed_version_badge"),
+                            ) {
+                                val variant = if (BuildConfig.DEBUG) "Debug" else "Release"
+                                Text(
+                                    text = "v${BuildConfig.VERSION_NAME} · $variant",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+
+                        if (appUpdateInfo != null && appUpdateInfo.hasUpdate) {
+                            InAppUpdateBanner(
+                                updateInfo = appUpdateInfo,
+                                downloadState = appUpdateDownloadState,
+                                onStartDownload = onStartInAppUpdate,
+                                onCancelDownload = onCancelInAppUpdate,
+                                onInstallApk = onInstallDownloadedApk,
+                                onOpenInstallPermissionSettings = onOpenInstallPermissionSettings,
+                                onOpenReleasePage = onOpenReleasePage,
+                                onDismiss = onDismissUpdateBanner,
                             )
                         }
 

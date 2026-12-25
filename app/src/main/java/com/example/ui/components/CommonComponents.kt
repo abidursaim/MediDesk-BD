@@ -86,7 +86,8 @@ fun MediDeskTopBar(
     val strings = LocalStrings.current
 
     Surface(
-        color = MaterialTheme.colorScheme.surface,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+        tonalElevation = if (semantic.isDark) 1.dp else 0.dp,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
@@ -97,7 +98,7 @@ fun MediDeskTopBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (showBackButton) {
@@ -105,22 +106,39 @@ fun MediDeskTopBar(
                         onClick = onBackClick,
                         modifier = Modifier.testTag("top_bar_back_button"),
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = strings.actionBack,
-                            tint = MaterialTheme.colorScheme.onSurface,
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = strings.actionBack,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                } else {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Surface(
+                        color = semantic.logoBackdrop,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = if (semantic.isDark) 0.35f else 0.14f)),
+                        shadowElevation = if (semantic.isDark) 0.dp else 2.dp,
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.app_logo),
+                            contentDescription = strings.appName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp)),
                         )
                     }
-                } else {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Image(
-                        painter = painterResource(id = R.drawable.app_logo),
-                        contentDescription = strings.appName,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(8.dp)),
-                    )
                     Spacer(modifier = Modifier.width(10.dp))
                 }
 
@@ -135,17 +153,17 @@ fun MediDeskTopBar(
                 )
 
                 // Crisp one-tap EN <-> বাংলা pill button with 48dp minimum touch target
-                Box(
+                Surface(
+                    onClick = onToggleLanguage,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer)
-                        .clickable(onClick = onToggleLanguage)
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
                         .testTag("language_toggle_button"),
-                    contentAlignment = Alignment.Center,
                 ) {
                     Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -168,11 +186,20 @@ fun MediDeskTopBar(
                     onClick = onToggleTheme,
                     modifier = Modifier.testTag("theme_toggle_button"),
                 ) {
-                    Icon(
-                        imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                        contentDescription = strings.actionToggleTheme,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                            contentDescription = strings.actionToggleTheme,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
                 }
 
                 Box(contentAlignment = Alignment.TopEnd) {
@@ -180,21 +207,30 @@ fun MediDeskTopBar(
                         onClick = onOpenSettings,
                         modifier = Modifier.testTag("settings_button"),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = if (!hasApiKey) {
-                                "${strings.actionSettings}. ${strings.aiLockedNote}"
-                            } else {
-                                strings.actionSettings
-                            },
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = if (!hasApiKey) {
+                                    "${strings.actionSettings}. ${strings.aiLockedNote}"
+                                } else {
+                                    strings.actionSettings
+                                },
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
                     }
                     if (!hasApiKey) {
                         Box(
                             modifier = Modifier
-                                .padding(top = 12.dp, end = 12.dp)
-                                .size(7.dp)
+                                .padding(top = 10.dp, end = 10.dp)
+                                .size(8.dp)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.primary),
                         )
@@ -264,7 +300,7 @@ fun ErrorBanner(
 
     Surface(
         color = bgColor,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         border = BorderStroke(1.dp, borderColor),
         modifier = modifier
             .fillMaxWidth()
@@ -275,12 +311,20 @@ fun ErrorBanner(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(
-                    imageVector = if (isMissingKey) Icons.Rounded.Key else Icons.Rounded.ErrorOutline,
-                    contentDescription = null,
-                    tint = fgColor,
-                    modifier = Modifier.size(20.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(fgColor.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (isMissingKey) Icons.Rounded.Key else Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = fgColor,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
                 Text(
                     text = error.title,
                     style = MaterialTheme.typography.titleMedium,

@@ -126,6 +126,7 @@ class ExampleRobolectricTest {
         composeRule.waitUntil(timeoutMillis = 10_000) {
             composeRule.onAllNodesWithTag("variant_card_0").fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithTag("variant_card_sheet_price_0", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("variant_card_0").performClick()
 
         composeRule.waitUntil(timeoutMillis = 10_000) {
@@ -133,6 +134,18 @@ class ExampleRobolectricTest {
         }
         composeRule.onNodeWithTag("detail_hero_brand_heading").assertIsDisplayed()
         composeRule.onNodeWithTag("detail_hero_generic_sub").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_hero_price_card", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_hero_sheet_price", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `offline catalog loads pack info for Monas and Napa`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = OfflineCatalogDatabase(context)
+        val monas = db.searchByBrand("Monas", limit = 5).firstOrNull { it.strength.contains("10") }
+        assertTrue("Expected Monas 10 mg with packInfo, got $monas", monas != null && !monas.packInfo.isNullOrBlank())
+        val napa = db.searchByBrand("Napa", limit = 5).firstOrNull { it.strength.contains("500") && it.dosageForm.contains("Tablet", ignoreCase = true) }
+        assertTrue("Expected Napa 500 mg Tablet with packInfo, got $napa", napa != null && !napa.packInfo.isNullOrBlank())
     }
 
     @Test

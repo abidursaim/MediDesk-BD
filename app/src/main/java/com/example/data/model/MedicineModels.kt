@@ -11,6 +11,7 @@ data class VariantSuggestion(
     @Json(name = "dosageForm") val dosageForm: String = "",
     @Json(name = "manufacturer") val manufacturer: String = "",
     @Json(name = "approxMrpBdt") val approxMrpBdt: String? = null,
+    @Json(name = "packInfo") val packInfo: String? = null,
     @Json(name = "dar") val dar: String? = null,
     @Json(name = "catalogGenericId") val catalogGenericId: Int? = null,
     @Json(name = "catalogBrandId") val catalogBrandId: Int? = null,
@@ -38,6 +39,7 @@ data class AlternativeBrand(
     @Json(name = "strengthAndForm") val strengthAndForm: String = "",
     @Json(name = "company") val company: String = "",
     @Json(name = "approxMrpBdt") val approxMrpBdt: String = "Price unavailable",
+    @Json(name = "packInfo") val packInfo: String? = null,
     @Json(name = "priceUncertain") val priceUncertain: Boolean = false,
     @Json(name = "dar") val dar: String? = null,
 )
@@ -69,6 +71,8 @@ data class MedicineDetailPayload(
     @Json(name = "pregnancyCategory") val pregnancyCategory: String? = null,
     @Json(name = "sideEffects") val sideEffects: String? = null,
     @Json(name = "contraindications") val contraindications: String? = null,
+    @Json(name = "approxMrpBdt") val approxMrpBdt: String? = null,
+    @Json(name = "packInfo") val packInfo: String? = null,
 )
 
 /**
@@ -258,6 +262,13 @@ data class ModelListCache(
     @Json(name = "models") val models: List<ModelPreset> = emptyList(),
 )
 
+data class ReleaseApkAsset(
+    val name: String,
+    val downloadUrl: String,
+    val sizeBytes: Long = 0L,
+    val isReleaseBuild: Boolean = false,
+)
+
 data class AppUpdateInfo(
     val currentVersion: String,
     val latestTag: String,
@@ -266,8 +277,62 @@ data class AppUpdateInfo(
     val downloadUrl: String,
     val htmlUrl: String,
     val hasUpdate: Boolean,
+    val sha256SumsUrl: String? = null,
+    val apkAssets: List<ReleaseApkAsset> = emptyList(),
+    val selectedAssetName: String? = null,
+    val selectedAssetSizeBytes: Long = 0L,
+    val isDirectApk: Boolean = false,
+    val isReleaseAsset: Boolean = false,
     val checkedAt: Long = System.currentTimeMillis(),
 )
+
+enum class UpdateConflictReason {
+    SIGNATURE_MISMATCH,
+    PACKAGE_NAME_MISMATCH,
+    VERSION_DOWNGRADE,
+    INVALID_APK,
+    CHECKSUM_MISMATCH,
+}
+
+sealed interface AppUpdateDownloadState {
+    data object Idle : AppUpdateDownloadState
+    data class Downloading(
+        val assetName: String,
+        val progress: Float?,
+        val bytesDownloaded: Long,
+        val totalBytes: Long,
+    ) : AppUpdateDownloadState
+    data class Verifying(val assetName: String) : AppUpdateDownloadState
+    data class ReadyToInstall(
+        val apkFilePath: String,
+        val assetName: String,
+        val versionName: String,
+        val versionCode: Long,
+        val sha256Verified: Boolean?,
+    ) : AppUpdateDownloadState
+    data class PermissionRequired(
+        val apkFilePath: String,
+        val assetName: String,
+        val versionName: String,
+        val versionCode: Long,
+        val sha256Verified: Boolean?,
+    ) : AppUpdateDownloadState
+    data class ConflictDetected(
+        val apkFilePath: String,
+        val assetName: String,
+        val reason: UpdateConflictReason,
+        val installedVersion: String,
+        val incomingVersion: String,
+        val installedSigShort: String,
+        val incomingSigShort: String,
+        val releaseUrl: String,
+        val alternateAsset: ReleaseApkAsset? = null,
+    ) : AppUpdateDownloadState
+    data class Error(
+        val message: String,
+        val releaseUrl: String,
+    ) : AppUpdateDownloadState
+}
 
 data class AppSettings(
     val apiKey: String = "",
