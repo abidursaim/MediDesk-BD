@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: "Publish/update GitHub Release for automatic inbuilt updates"
+        description: "Publish or update GitHub Release for automatic inbuilt updates"
         required: false
         default: true
         type: boolean
@@ -67,15 +67,20 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: cmdline-tools;latest platform-tools
 
       - name: Accept Android SDK Licenses
         shell: bash
         run: |
           set +o pipefail
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          yes | sdkmanager --channel=3 --licenses > /dev/null 2>&1 || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
 
       - name: Prepare .env file
         shell: bash
@@ -95,13 +100,15 @@ jobs:
             echo "::error::Persistent debug.keystore / debug.keystore.base64 is missing."
             exit 1
           fi
-          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "Alias name:|SHA256:"
+          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey > /tmp/keystore_info.txt
+          grep -E "Alias name:|SHA256:" /tmp/keystore_info.txt || cat /tmp/keystore_info.txt
+          rm -f /tmp/keystore_info.txt
 
       - name: Build APK
         shell: bash
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleDebug --stacktrace
+          ./gradlew assembleDebug --no-daemon --no-configuration-cache --no-build-cache --stacktrace
 
       - name: Check optional release signing secrets
         id: release_check
@@ -130,7 +137,7 @@ jobs:
         shell: bash
         run: |
           printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > my-upload-key.jks
-          ./gradlew assembleRelease --stacktrace
+          ./gradlew assembleRelease --no-daemon --no-configuration-cache --no-build-cache --stacktrace
 
       - name: Package versioned APK (without 'debug') & SHA-256 checksums
         shell: bash
@@ -140,7 +147,7 @@ jobs:
           rm -rf release-apks
           mkdir -p release-apks
 
-          PRIMARY_APK=$(find app/build/outputs/apk/debug -maxdepth 2 -type f -name "*.apk" | head -n 1 || true)
+          PRIMARY_APK=$(find app/build/outputs/apk/debug -maxdepth 2 -type f -name "*.apk" ! -name "*-unsigned.apk" | head -n 1 || true)
           if [ -z "$PRIMARY_APK" ]; then
             echo "::error::No built APK found in app/build/outputs/apk/debug"
             exit 1
@@ -162,22 +169,24 @@ jobs:
 
           (cd release-apks && sha256sum *.apk > SHA256SUMS.txt)
 
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           APKSIGNER=""
-          if [ -n "$SDK_ROOT" ] && [ -d "$SDK_ROOT/build-tools" ]; then
-            APKSIGNER=$(find "$SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
-          fi
+          for root in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "/usr/local/lib/android/sdk"; do
+            if [ -n "$root" ] && [ -d "$root/build-tools" ]; then
+              APKSIGNER=$(find "$root/build-tools" -type f -name apksigner -executable 2>/dev/null | sort -V | tail -n 1 || true)
+              if [ -n "$APKSIGNER" ]; then
+                break
+              fi
+            fi
+          done
 
           for apk in release-apks/*.apk; do
             echo "=== Verified $(basename "$apk") ==="
             if [ -n "$APKSIGNER" ]; then
               "$APKSIGNER" verify --print-certs "$apk" > /tmp/apksigner_out.txt 2>&1
-              grep -E "SHA-256 digest|certificate DN" /tmp/apksigner_out.txt || true
+              grep -E "SHA-256 digest|certificate DN" /tmp/apksigner_out.txt || cat /tmp/apksigner_out.txt
               rm -f /tmp/apksigner_out.txt
             else
-              keytool -printcert -jarfile "$apk" > /tmp/apksigner_out.txt 2>&1
-              grep -E "Owner:|SHA256:" /tmp/apksigner_out.txt || true
-              rm -f /tmp/apksigner_out.txt
+              echo "apksigner not found in SDK build-tools; skipping apksigner print-certs check"
             fi
           done
 
@@ -197,38 +206,38 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Publish GitHub Release (tagged build)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          name: MediDesk ${{ github.ref_name }}
-          generate_release_notes: true
-          make_latest: "true"
-          prerelease: false
-          overwrite_files: true
-          files: release-apks/*
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Publish GitHub Release (branch push / manual)
+      - name: Publish or Update GitHub Release
         if: >-
-          !startsWith(github.ref, 'refs/tags/v') &&
           github.event_name != 'pull_request' &&
           (github.event_name != 'workflow_dispatch' || inputs.publish_release == true)
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.app_meta.outputs.tag_name }}
-          target_commitish: ${{ github.sha }}
-          name: MediDesk ${{ steps.app_meta.outputs.tag_name }}
-          body: |
-            Versioned APK release for **MediDesk ${{ steps.app_meta.outputs.tag_name }}** (`versionCode ${{ steps.app_meta.outputs.version_code }}`).
-
-            - Asset: `MediDesk-v${{ steps.app_meta.outputs.version }}.apk` (signed consistently for conflict-free updates)
-            - Integrity: `SHA256SUMS.txt` verified automatically by the inbuilt updater
-          generate_release_notes: true
-          make_latest: "true"
-          prerelease: false
-          overwrite_files: true
-          files: release-apks/*
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.app_meta.outputs.version }}"
+          CODE="${{ steps.app_meta.outputs.version_code }}"
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="${{ steps.app_meta.outputs.tag_name }}"
+          fi
+
+          TITLE="MediDesk ${TAG}"
+          NOTES="Versioned APK release for **MediDesk ${TAG}** (versionCode ${CODE}).
+
+          - **APK:** \`MediDesk-v${VERSION}.apk\` (signed with persistent app key for seamless updates without conflict)
+          - **Integrity:** \`SHA256SUMS.txt\` (verified automatically by the inbuilt updater)"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Updating existing release ${TAG}..."
+            gh release upload "$TAG" release-apks/* --clobber
+            gh release edit "$TAG" --title "$TITLE" --latest --prerelease=false --notes "$NOTES"
+          else
+            echo "Creating release ${TAG}..."
+            gh release create "$TAG" release-apks/* \
+              --target "${{ github.sha }}" \
+              --title "$TITLE" \
+              --latest \
+              --notes "$NOTES"
+          fi
