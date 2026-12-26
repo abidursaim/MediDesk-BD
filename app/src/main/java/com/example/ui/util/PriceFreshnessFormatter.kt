@@ -26,25 +26,14 @@ object PriceFreshnessFormatter {
         val ageMinutes = TimeUnit.MILLISECONDS.toMinutes(ageMs)
         val localizedSource = when {
             priceSource.equals("Manual Verified", ignoreCase = true) -> "Manual Verified"
-            priceSource.contains("MedEx", ignoreCase = true) ||
-                priceSource.contains("Arogga", ignoreCase = true) ||
-                priceSource.contains("MedEasy", ignoreCase = true) -> "Verified via $priceSource"
             priceSource.equals("Live Web", ignoreCase = true) ||
                 priceSource.contains("Live", ignoreCase = true) -> dbVerify.priceSourceLiveWeb
             priceSource.equals("Auto-Sync DB", ignoreCase = true) ||
                 priceSource.equals("Remote Sync", ignoreCase = true) -> dbVerify.priceSourceRemoteSync
             else -> dbVerify.priceSourceLocalCache
         }
-        val isMultiSourceFresh = ageMinutes < 10 && (
-            priceSource.equals("Live Web", ignoreCase = true) ||
-                priceSource.contains("MedEx", ignoreCase = true) ||
-                priceSource.contains("Arogga", ignoreCase = true) ||
-                priceSource.contains("MedEasy", ignoreCase = true)
-            )
         return when {
-            isMultiSourceFresh && (priceSource.contains("MedEx", true) || priceSource.contains("Arogga", true) || priceSource.contains("MedEasy", true)) ->
-                "$localizedSource • Updated Just Now"
-            isMultiSourceFresh ->
+            priceSource.equals("Live Web", ignoreCase = true) && ageMinutes < 10 ->
                 "Live Market Price • Updated Just Now"
             ageDays >= OUTDATED_AFTER_DAYS ->
                 dbVerify.outdatedTapToRefresh

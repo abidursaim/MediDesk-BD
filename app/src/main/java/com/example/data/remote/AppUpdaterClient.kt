@@ -34,6 +34,13 @@ sealed class ApkDownloadResult {
     data class Error(val message: String) : ApkDownloadResult()
 }
 
+data class RemoteCatalogManifest(
+    val version: String,
+    val dbUrl: String,
+    val notes: String,
+    val sha256: String? = null,
+)
+
 class AppUpdaterClient {
 
     private val httpClient = OkHttpClient.Builder()
@@ -268,6 +275,58 @@ class AppUpdaterClient {
                 }
             }
         })
+    }
+
+    /**
+     * Checks GitHub repository raw catalog_manifest.json for an updated SQLite catalog.
+     * Returns null when no remote catalog update is published (safe no-op fallback).
+     */
+    suspend fun checkCatalogManifest(githubRepo: String): RemoteCatalogManifest? = withContext(Dispatchers.IO) {
+        val repo = githubRepo.trim().removePrefix("https://github.com/").trim('/')
+        if (!repo.contains('/')) return@withContext null
+
+        val manifestUrl = "https://raw.githubusercontent.com/$repo/main/catalog_manifest.json"
+        val req = Request.Builder()
+            .url(manifestUrl)
+            .addHeader("User-Agent", "MediDesk-Android/${BuildConfig.VERSION_NAME}")
+            .build()
+
+        runCatching {
+            httpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@withContext null
+                val json = JSONObject(res.body?.string().orEmpty())
+                val version = json.optString("version").trim()
+                val dbUrl = json.optString("db_url").trim()
+                val notes = json.optString("notes").trim()
+                val sha256 = json.optString("sha256").trim()
+                    .takeIf { it.matches(Regex("^[a-fA-F0-9]{64}$")) }
+                    ?.lowercase(Locale.ROOT)
+                if (version.isBlank() || !dbUrl.startsWith("https://")) return@withContext null
+                RemoteCatalogManifest(version = version, dbUrl = dbUrl, notes = notes, sha256 = sha256)
+            }
+        }.getOrNull()
+    }
+
+    suspend fun downloadCatalogToTempFile(url: String, destFile: File): Boolean = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url(url)
+            .addHeader("User-Agent", "MediDesk-Android/${BuildConfig.VERSION_NAME}")
+            .build()
+        runCatching {
+            httpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@withContext false
+                val body = res.body ?: return@withContext false
+                destFile.parentFile?.mkdirs()
+                if (destFile.exists()) destFile.delete()
+                body.byteStream().use { input ->
+                    FileOutputStream(destFile).use { out ->
+                        input.copyTo(out)
+                        out.flush()
+                    }
+                }
+                destFile.exists() && destFile.length() > 1_000_000L
+            }
+        }.getOrDefault(false)
     }
 
     companion object {

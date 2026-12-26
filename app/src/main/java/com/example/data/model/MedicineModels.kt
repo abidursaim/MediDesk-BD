@@ -3,6 +3,10 @@ package com.example.data.model
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 
+// Replace <MY_GITHUB_USER>/<MY_REPO> in Settings or here if using your own fork:
+const val DEFAULT_REMOTE_CATALOG_URL =
+    "https://raw.githubusercontent.com/abidursaim/MediDesk-BD/main/data/medicines.json"
+
 @JsonClass(generateAdapter = true)
 data class VariantSuggestion(
     @Json(name = "brandName") val brandName: String = "",
@@ -500,10 +504,11 @@ data class AppSettings(
     val webSearchEnabled: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val language: AppLanguage = AppLanguage.EN,
-    val autoCheckAppUpdates: Boolean = false,
-    val autoUpdateDatabase: Boolean = false,
-    val autoUpdateAiModels: Boolean = false,
+    val autoCheckAppUpdates: Boolean = true,
+    val autoUpdateDatabase: Boolean = true,
+    val autoUpdateAiModels: Boolean = true,
     val githubRepo: String = "abidursaim/MediDesk-BD",
+    val remoteCatalogUrl: String = DEFAULT_REMOTE_CATALOG_URL,
     val showPrices: Boolean = true,
     val showSafetyNotes: Boolean = true,
     val saveHistory: Boolean = true,
