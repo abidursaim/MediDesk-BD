@@ -38,6 +38,7 @@ data class RemoteCatalogManifest(
     val version: String,
     val dbUrl: String,
     val notes: String,
+    val sha256: String? = null,
 )
 
 class AppUpdaterClient {
@@ -294,11 +295,14 @@ class AppUpdaterClient {
             httpClient.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@withContext null
                 val json = JSONObject(res.body?.string().orEmpty())
-                val version = json.optString("version")
-                val dbUrl = json.optString("db_url")
-                val notes = json.optString("notes")
-                if (version.isBlank() || dbUrl.isBlank()) return@withContext null
-                RemoteCatalogManifest(version = version, dbUrl = dbUrl, notes = notes)
+                val version = json.optString("version").trim()
+                val dbUrl = json.optString("db_url").trim()
+                val notes = json.optString("notes").trim()
+                val sha256 = json.optString("sha256").trim()
+                    .takeIf { it.matches(Regex("^[a-fA-F0-9]{64}$")) }
+                    ?.lowercase(Locale.ROOT)
+                if (version.isBlank() || !dbUrl.startsWith("https://")) return@withContext null
+                RemoteCatalogManifest(version = version, dbUrl = dbUrl, notes = notes, sha256 = sha256)
             }
         }.getOrNull()
     }

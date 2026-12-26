@@ -1,10 +1,12 @@
 package com.example.data.remote
 
 import com.example.data.model.AiChatMessage
+import com.example.data.model.AiClinicalGuidePayload
 import com.example.data.model.AiGuidedResponse
 import com.example.data.model.AiProvider
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
+import com.example.data.model.LiveWebMarketMedicineResult
 import com.example.data.model.LookupError
 import com.example.data.model.MedicineDetailPayload
 import com.example.data.model.ModelPreset
@@ -43,6 +45,8 @@ class OpenRouterClient(
     private val variantAdapter = moshi.adapter(VariantSearchPayload::class.java)
     private val detailAdapter = moshi.adapter(MedicineDetailPayload::class.java)
     private val guidedAdapter = moshi.adapter(AiGuidedResponse::class.java)
+    private val liveMarketAdapter = moshi.adapter(LiveWebMarketMedicineResult::class.java)
+    private val clinicalGuideAdapter = moshi.adapter(AiClinicalGuidePayload::class.java)
 
     suspend fun findVariants(
         query: String,
@@ -208,6 +212,143 @@ class OpenRouterClient(
             fallbackTitle = query.trim(),
             settings = settings,
         )
+    }
+
+    /**
+     * Queries OpenRouter with web search (`:online` suffix or `perplexity/sonar`) to verify
+     * live Bangladesh retail MRP from MedEx.com.bd, Arogga, and BD pharmacy listings.
+     */
+    suspend fun fetchLiveMarketPriceViaOpenRouter(
+        query: String,
+        manufacturer: String? = null,
+        settings: AppSettings,
+    ): ApiResult<LiveWebMarketMedicineResult> {
+        val openRouterKey = settings.apiKeyFor(AiProvider.OPENROUTER)
+        if (openRouterKey.isBlank()) {
+            return ApiResult.Failure(LookupError.MissingApiKey)
+        }
+        val baseModel = settings.modelPresetFor(AiProvider.OPENROUTER)
+            .takeUnless { settings.useCustomModelFor(AiProvider.OPENROUTER) && settings.customModelIdFor(AiProvider.OPENROUTER).isNotBlank() }
+            ?: settings.customModelIdFor(AiProvider.OPENROUTER)
+        val onlineModel = resolveOpenRouterOnlineModel(baseModel)
+        val onlineSettings = settings.copy(
+            aiProvider = AiProvider.OPENROUTER,
+            apiKey = openRouterKey,
+            selectedModelPreset = onlineModel,
+            useCustomModel = false,
+            customModelId = "",
+            webSearchEnabled = true,
+            providerApiKeys = settings.providerApiKeys + (AiProvider.OPENROUTER to openRouterKey),
+            providerModelPresets = settings.providerModelPresets + (AiProvider.OPENROUTER to onlineModel),
+            providerUseCustomModel = settings.providerUseCustomModel + (AiProvider.OPENROUTER to false),
+        )
+
+        val systemPrompt = """
+            You are MediDesk BD live price verification assistant.
+            Search the web strictly for CURRENT Bangladesh retail MRP (from MedEx.com.bd, Arogga, or verified Bangladeshi pharmacy listings).
+            Do NOT guess or invent old prices. Verify unit price (per tablet/capsule/piece) and strip/sheet price in BDT (৳).
+            Return ONLY valid JSON with this exact schema:
+            {
+              "brandName": "string",
+              "genericName": "string",
+              "strength": "string",
+              "dosageForm": "string",
+              "manufacturer": "string",
+              "unitPriceBdt": 0.0,
+              "stripPriceBdt": 0.0,
+              "packInfo": "string or null",
+              "indication": "brief indication string",
+              "adultDose": "brief adult dose string",
+              "childDose": "brief child dose string",
+              "counselingNote": "short pharmacy counseling note",
+              "alternatives": ["Brand 1", "Brand 2"]
+            }
+        """.trimIndent()
+
+        val userPrompt = buildString {
+            append("Verify the current Bangladesh retail MRP (unit price BDT and strip price BDT) and details for: \"${query.trim()}\"")
+            if (!manufacturer.isNullOrBlank()) {
+                append(" by $manufacturer")
+            }
+        }
+
+        return when (val raw = executeChatCompletion(
+            messages = listOf("system" to systemPrompt, "user" to userPrompt),
+            settings = onlineSettings,
+        )) {
+            is ApiResult.Failure -> raw
+            is ApiResult.Success -> {
+                try {
+                    val cleaned = stripCodeFences(raw.data)
+                    val parsed = liveMarketAdapter.fromJson(cleaned)
+                        ?: return ApiResult.Failure(LookupError.Parse("Empty JSON returned from live web price search."))
+                    if (parsed.brandName.isBlank() && parsed.genericName.isBlank()) {
+                        return ApiResult.Failure(LookupError.Parse("Live web search did not return a medicine name."))
+                    }
+                    ApiResult.Success(parsed, raw.modelUsed, true)
+                } catch (e: Exception) {
+                    ApiResult.Failure(
+                        LookupError.Parse("Could not parse live web price JSON: ${e.message ?: "malformed JSON"}"),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * On-demand concise clinical & dosage guide for a generic, cached locally in Room.
+     */
+    suspend fun fetchClinicalDosageGuide(
+        genericName: String,
+        strength: String,
+        dosageForm: String,
+        settings: AppSettings,
+    ): ApiResult<AiClinicalGuidePayload> {
+        val langNote = if (settings.language == AppLanguage.BN) {
+            "Write values in clear, natural Bengali (বাংলা), keeping drug names and units in English."
+        } else {
+            "Write concise, plain English suitable for a pharmacy counter."
+        }
+        val systemPrompt = """
+            You are MediDesk, a clinical pharmacy reference assistant for Bangladesh.
+            Return ONLY valid JSON with concise clinical & dosage notes for the requested generic:
+            {
+              "indication": "1-2 short sentences of main uses",
+              "adultDose": "brief standard adult dosing & timing",
+              "childDose": "brief pediatric dosing or caution if not recommended",
+              "counselingNote": "1-2 short dispensing counseling tips (food, side effects, warnings)"
+            }
+            $langNote
+        """.trimIndent()
+        val userPrompt = "Generic: ${genericName.trim()} | Strength: ${strength.trim()} | Form: ${dosageForm.trim()}"
+
+        return when (val raw = executeChatCompletion(
+            messages = listOf("system" to systemPrompt, "user" to userPrompt),
+            settings = settings,
+        )) {
+            is ApiResult.Failure -> raw
+            is ApiResult.Success -> {
+                try {
+                    val parsed = clinicalGuideAdapter.fromJson(stripCodeFences(raw.data))
+                        ?: return ApiResult.Failure(LookupError.Parse("Empty JSON returned for clinical guide."))
+                    ApiResult.Success(parsed, raw.modelUsed, raw.webGrounded)
+                } catch (e: Exception) {
+                    ApiResult.Failure(
+                        LookupError.Parse("Could not parse clinical guide: ${e.message ?: "malformed JSON"}"),
+                    )
+                }
+            }
+        }
+    }
+
+    internal fun resolveOpenRouterOnlineModel(configuredModel: String): String {
+        val clean = configuredModel.trim()
+        return when {
+            clean.isBlank() || clean.equals("openrouter/auto", ignoreCase = true) -> "perplexity/sonar"
+            clean.endsWith(":online", ignoreCase = true) -> clean
+            clean.contains("perplexity/sonar", ignoreCase = true) -> clean
+            else -> "$clean:online"
+        }
     }
 
     /**

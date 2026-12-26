@@ -19,6 +19,7 @@ import com.example.ui.i18n.BengaliStrings
 import com.example.ui.i18n.EnglishStrings
 import com.example.ui.i18n.MedicineBnLocalizer
 import com.example.ui.util.MedicinePriceFormatter
+import com.example.ui.util.PriceFreshnessFormatter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -517,6 +518,64 @@ class MediDeskUnitTests {
         assertEquals("o4-mini", settings.copy(aiProvider = AiProvider.OPENAI).effectiveModelId)
         assertTrue(AiProvider.GEMINI.supportsWebGrounding)
         assertFalse(AiProvider.CLAUDE.supportsWebGrounding)
+    }
+
+    @Test
+    fun `price freshness formatter renders verified outdated offline and live captions`() {
+        val dbVerify = EnglishStrings.dbVerify
+        val now = 1_766_707_200_000L
+        val twoHoursAgo = now - (2L * 60L * 60L * 1000L)
+        val fiveMinutesAgo = now - (5L * 60L * 1000L)
+        val twentyDaysAgo = now - (20L * 24L * 60L * 60L * 1000L)
+
+        val verifiedToday = PriceFreshnessFormatter.formatUnitPriceWithFreshness(
+            unitPriceBdt = 19.2,
+            lastUpdatedMillis = twoHoursAgo,
+            priceSource = "Remote Sync",
+            isOfflineFallback = false,
+            dbVerify = dbVerify,
+            language = AppLanguage.EN,
+            nowMillis = now,
+        )
+        assertTrue(verifiedToday.contains("19.2"))
+        assertTrue(verifiedToday.contains(dbVerify.verifiedToday))
+
+        val liveJustNow = PriceFreshnessFormatter.formatBadge(
+            lastUpdatedMillis = fiveMinutesAgo,
+            priceSource = "Live Web",
+            isOfflineFallback = false,
+            dbVerify = dbVerify,
+            nowMillis = now,
+        )
+        assertEquals("Live Market Price • Updated Just Now", liveJustNow)
+
+        val outdated = PriceFreshnessFormatter.formatBadge(
+            lastUpdatedMillis = twentyDaysAgo,
+            priceSource = "Local Cache",
+            isOfflineFallback = false,
+            dbVerify = dbVerify,
+            nowMillis = now,
+        )
+        assertEquals(dbVerify.outdatedTapToRefresh, outdated)
+
+        val offline = PriceFreshnessFormatter.formatBadge(
+            lastUpdatedMillis = fiveMinutesAgo,
+            priceSource = "Live Web",
+            isOfflineFallback = true,
+            dbVerify = dbVerify,
+            nowMillis = now,
+        )
+        assertEquals(dbVerify.offlineCachedPrice, offline)
+    }
+
+    @Test
+    fun `resolveOpenRouterOnlineModel routes auto to sonar and appends online suffix once`() {
+        val client = OpenRouterClient()
+        assertEquals("perplexity/sonar", client.resolveOpenRouterOnlineModel("openrouter/auto"))
+        assertEquals("perplexity/sonar", client.resolveOpenRouterOnlineModel(""))
+        assertEquals("perplexity/sonar", client.resolveOpenRouterOnlineModel("perplexity/sonar"))
+        assertEquals("openai/gpt-4o-mini:online", client.resolveOpenRouterOnlineModel("openai/gpt-4o-mini"))
+        assertEquals("google/gemini-2.5-flash:online", client.resolveOpenRouterOnlineModel("google/gemini-2.5-flash:online"))
     }
 }
 

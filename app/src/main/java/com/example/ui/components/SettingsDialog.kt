@@ -51,6 +51,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -81,20 +82,27 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.BuildConfig
 import com.example.data.local.CatalogStats
+import com.example.data.local.DatabaseVerificationReport
 import com.example.data.local.SyncMetadata
 import com.example.data.model.AiProvider
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
 import com.example.data.model.AppUpdateDownloadState
 import com.example.data.model.AppUpdateInfo
+import com.example.data.model.DEFAULT_REMOTE_CATALOG_URL
 import com.example.data.model.FontScaleMode
 import com.example.data.model.ModelPreset
 import com.example.data.model.OpenRouterPresets
 import com.example.data.model.ReleaseApkAsset
 import com.example.data.model.ThemeMode
+import com.example.data.remote.AppUpdaterClient
+import com.example.data.remote.CatalogSyncProgress
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalMediDeskColors
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private val GITHUB_REPO_REGEX = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
@@ -105,6 +113,10 @@ fun SettingsDialog(
     modelPresetsByProvider: Map<AiProvider, List<ModelPreset>> = emptyMap(),
     catalogStats: CatalogStats,
     syncMetadata: SyncMetadata,
+    verificationReport: DatabaseVerificationReport? = null,
+    isVerifyingDatabases: Boolean = false,
+    roomCatalogCount: Int = 0,
+    catalogSyncProgress: CatalogSyncProgress? = null,
     cachedCount: Int,
     isCheckingAppUpdate: Boolean,
     isSyncingDb: Boolean,
@@ -177,6 +189,8 @@ fun SettingsDialog(
     var autoUpdateAiModels by remember { mutableStateOf(initialSettings.autoUpdateAiModels) }
     var githubRepo by remember { mutableStateOf(initialSettings.githubRepo) }
     var githubRepoError by remember { mutableStateOf<String?>(null) }
+    var remoteCatalogUrl by remember { mutableStateOf(initialSettings.remoteCatalogUrl) }
+    var remoteCatalogUrlError by remember { mutableStateOf<String?>(null) }
 
     var showPrices by remember { mutableStateOf(initialSettings.showPrices) }
     var showSafetyNotes by remember { mutableStateOf(initialSettings.showSafetyNotes) }
@@ -940,6 +954,19 @@ fun SettingsDialog(
                             testTag = "settings_auto_db_update_switch",
                         )
 
+                        VerifiedDatabaseInfoCard(
+                            report = verificationReport,
+                            catalogStats = catalogStats,
+                            cachedCount = cachedCount,
+                            savedKeysCount = providerKeys.count { it.value.trim().isNotEmpty() },
+                            totalModelPresets = AiProvider.entries.sumOf { provider ->
+                                modelPresetsByProvider[provider]?.size ?: OpenRouterPresets.presetsFor(provider).size
+                            },
+                            activeProviderName = selectedProvider.displayName,
+                            isVerifying = isVerifyingDatabases,
+                            onVerifyAll = onVerifyOfflineDb,
+                        )
+
                         SettingSwitchRow(
                             title = strings.settingsAutoAiUpdate,
                             subtitle = strings.settingsAutoAiUpdateDesc,
@@ -968,6 +995,73 @@ fun SettingsDialog(
                                 .testTag("settings_github_repo_input"),
                         )
 
+                        OutlinedTextField(
+                            value = remoteCatalogUrl,
+                            onValueChange = {
+                                remoteCatalogUrl = it
+                                remoteCatalogUrlError = null
+                            },
+                            label = { Text("Remote Catalog JSON URL (HTTPS)") },
+                            placeholder = { Text(DEFAULT_REMOTE_CATALOG_URL) },
+                            isError = remoteCatalogUrlError != null,
+                            supportingText = {
+                                val err = remoteCatalogUrlError
+                                if (err != null) {
+                                    Text(err)
+                                } else {
+                                    val syncTs = maxOf(syncMetadata.lastFullCatalogSyncAt, syncMetadata.lastDbUpdateCheckAt)
+                                    val syncLabel = if (syncTs > 0L) {
+                                        val formatted = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.US).format(Date(syncTs))
+                                        "${strings.dbVerify.lastSyncedPrefix} $formatted"
+                                    } else {
+                                        "${strings.dbVerify.lastSyncedPrefix} ${strings.dbVerify.notSyncedYet}"
+                                    }
+                                    Text("$roomCatalogCount synced medicines • $syncLabel")
+                                }
+                            },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = JetBrainsMonoFamily,
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_remote_catalog_url_input"),
+                        )
+
+                        if (catalogSyncProgress != null && isSyncingDb) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_catalog_sync_progress"),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (catalogSyncProgress.expectedTotal > 0) {
+                                    val fraction = (catalogSyncProgress.syncedCount.toFloat() / catalogSyncProgress.expectedTotal.toFloat()).coerceIn(0f, 1f)
+                                    LinearProgressIndicator(
+                                        progress = { fraction },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    Text(
+                                        text = "Syncing catalog… ${catalogSyncProgress.syncedCount} / ${catalogSyncProgress.expectedTotal}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                } else {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    Text(
+                                        text = if (catalogSyncProgress.syncedCount > 0) {
+                                            "Syncing catalog… ${catalogSyncProgress.syncedCount} medicines"
+                                        } else {
+                                            "Downloading latest Bangladesh medicine catalog..."
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -984,9 +1078,10 @@ fun SettingsDialog(
                                 },
                                 enabled = !isCheckingAppUpdate,
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .heightIn(min = 48.dp)
                                     .testTag("settings_check_app_update_button"),
                             ) {
                                 if (isCheckingAppUpdate) {
@@ -1012,18 +1107,27 @@ fun SettingsDialog(
                             OutlinedButton(
                                 onClick = {
                                     val trimmedRepo = githubRepo.trim()
-                                    if (!GITHUB_REPO_REGEX.matches(trimmedRepo)) {
+                                    val trimmedUrl = remoteCatalogUrl.trim()
+                                    val repoInvalid = !GITHUB_REPO_REGEX.matches(trimmedRepo)
+                                    val urlInvalid = trimmedUrl.isNotEmpty() && !trimmedUrl.startsWith("https://", ignoreCase = true)
+                                    if (repoInvalid) {
                                         githubRepoError = strings.settingsGithubRepoError
-                                    } else {
+                                    }
+                                    if (urlInvalid) {
+                                        remoteCatalogUrlError = "URL must start with https://"
+                                    }
+                                    if (!repoInvalid && !urlInvalid) {
                                         githubRepoError = null
+                                        remoteCatalogUrlError = null
                                         onSyncDbNow(trimmedRepo)
                                     }
                                 },
                                 enabled = !isSyncingDb,
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .heightIn(min = 48.dp)
                                     .testTag("settings_sync_db_button"),
                             ) {
                                 if (isSyncingDb) {
@@ -1041,7 +1145,7 @@ fun SettingsDialog(
                                     Spacer(modifier = Modifier.width(6.dp))
                                 }
                                 Text(
-                                    text = strings.settingsSyncDbNow,
+                                    text = strings.dbVerify.syncDbNowButton,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -1249,6 +1353,12 @@ fun SettingsDialog(
                             if (hasCustomError || hasRepoError) {
                                 return@Button
                             }
+                            val trimmedUrl = remoteCatalogUrl.trim()
+                            val hasUrlError = trimmedUrl.isNotEmpty() && !trimmedUrl.startsWith("https://", ignoreCase = true)
+                            if (hasUrlError) {
+                                remoteCatalogUrlError = "URL must start with https://"
+                                return@Button
+                            }
                             val trimmedKeys = providerKeys.mapValues { it.value.trim() }
                             val trimmedCustomIds = providerCustomIds.mapValues { it.value.trim() }
                             onSave(
@@ -1264,6 +1374,7 @@ fun SettingsDialog(
                                     autoUpdateDatabase = autoUpdateDatabase,
                                     autoUpdateAiModels = autoUpdateAiModels,
                                     githubRepo = trimmedRepo.ifBlank { "abidursaim/MediDesk-BD" },
+                                    remoteCatalogUrl = trimmedUrl.ifBlank { DEFAULT_REMOTE_CATALOG_URL },
                                     showPrices = showPrices,
                                     showSafetyNotes = showSafetyNotes,
                                     saveHistory = saveHistory,
@@ -1358,3 +1469,299 @@ private fun SettingSwitchRow(
         )
     }
 }
+
+@Composable
+private fun VerifiedDatabaseInfoCard(
+    report: DatabaseVerificationReport?,
+    catalogStats: CatalogStats,
+    cachedCount: Int,
+    savedKeysCount: Int,
+    totalModelPresets: Int,
+    activeProviderName: String,
+    isVerifying: Boolean,
+    onVerifyAll: () -> Unit,
+) {
+    val semantic = LocalMediDeskColors.current
+    val strings = LocalStrings.current
+    val isHealthy = report?.allDatabasesHealthy == true
+    val badgeBg = if (isHealthy) semantic.cachedBg else semantic.cautionBg
+    val badgeFg = if (isHealthy) semantic.cachedText else semantic.cautionText
+    val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.US) }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, semantic.cardBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_verified_db_card"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = badgeFg,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = strings.dbVerify.sectionTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Surface(
+                    color = badgeBg,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.testTag("settings_db_integrity_badge"),
+                ) {
+                    Text(
+                        text = if (isHealthy) strings.dbVerify.statusVerifiedBadge else strings.dbVerify.statusCheckNeededBadge,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = badgeFg,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+
+            // 1. Primary Medicine Catalog DB
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = strings.dbVerify.catalogLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                val brands = report?.brandCount ?: catalogStats.brandCount
+                val generics = report?.genericCount ?: catalogStats.genericCount
+                val companies = report?.companyCount ?: catalogStats.companyCount
+                val catalogMetaLine = buildString {
+                    append("$brands brands · $generics generics · $companies companies")
+                    if (report != null && report.dbFileSizeBytes > 0L) {
+                        append(" · ${AppUpdaterClient.formatBytes(report.dbFileSizeBytes)}")
+                    }
+                    if (report != null) {
+                        append(if (report.isWritable) " · R/W" else " · R/O")
+                    }
+                }
+                Text(
+                    text = catalogMetaLine,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (report != null) {
+                    Text(
+                        text = if (report.integrityOk) strings.dbVerify.integrityPassed else strings.dbVerify.integrityFailed,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (report.integrityOk) semantic.cachedText else MaterialTheme.colorScheme.error,
+                    )
+                    // Per-medicine & monograph coverage grid
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        DbCoveragePill(
+                            label = strings.dbVerify.coveragePricedLabel,
+                            value = "${report.pricedBrandsCount}",
+                            modifier = Modifier.weight(1f),
+                        )
+                        DbCoveragePill(
+                            label = strings.dbVerify.coveragePackLabel,
+                            value = "${report.packInfoBrandsCount}",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        DbCoveragePill(
+                            label = strings.dbVerify.coverageDarLabel,
+                            value = "${report.darBrandsCount}",
+                            modifier = Modifier.weight(1f),
+                        )
+                        DbCoveragePill(
+                            label = strings.dbVerify.coverageLiveLabel,
+                            value = "${report.liveUpdatedBrandsCount}",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        DbCoveragePill(
+                            label = strings.dbVerify.coverageIndicationsLabel,
+                            value = "${report.genericsWithIndications}",
+                            modifier = Modifier.weight(1f),
+                        )
+                        DbCoveragePill(
+                            label = strings.dbVerify.coverageDosageLabel,
+                            value = "${report.genericsWithDosage}",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        DbCoveragePill(
+                            label = strings.dbVerify.coverageInteractionsLabel,
+                            value = "${report.genericsWithInteractions}",
+                            modifier = Modifier.weight(1f),
+                        )
+                        DbCoveragePill(
+                            label = strings.dbVerify.coverageSafetyLabel,
+                            value = "${report.genericsWithModeOfAction}/${report.genericsWithSideEffects}",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Text(
+                        text = buildString {
+                            append(strings.dbVerify.lastLiveSyncLabel)
+                            append(" ")
+                            if (report.lastOnlineSyncAt > 0L) {
+                                append(dateFormatter.format(Date(report.lastOnlineSyncAt)))
+                            } else {
+                                append(strings.dbVerify.notSyncedYet)
+                            }
+                            if (report.remoteManifestVerified && !report.remoteManifestSha256.isNullOrBlank()) {
+                                append(" · SHA-256 OK")
+                            }
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            HorizontalDivider(color = semantic.subtleDivider)
+
+            // 2. Room Cache DB
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = strings.dbVerify.roomCacheLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                val savedCount = report?.roomSavedMedicinesCount ?: cachedCount
+                val bookmarksCount = report?.roomBookmarkedCount ?: 0
+                val queriesCount = report?.roomVariantQueriesCount ?: 0
+                val roomSize = if (report != null && report.roomDbSizeBytes > 0L) {
+                    " · ${AppUpdaterClient.formatBytes(report.roomDbSizeBytes)}"
+                } else ""
+                Text(
+                    text = "$savedCount saved · $bookmarksCount bookmarks · $queriesCount cached searches$roomSize",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (report != null) {
+                    Text(
+                        text = if (report.roomIntegrityOk) strings.dbVerify.integrityPassed else strings.dbVerify.integrityFailed,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (report.roomIntegrityOk) semantic.cachedText else MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+
+            HorizontalDivider(color = semantic.subtleDivider)
+
+            // 3. Settings & AI Store (DataStore)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = strings.dbVerify.settingsStoreLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = "$activeProviderName · $savedKeysCount/${AiProvider.entries.size} keys · $totalModelPresets models",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(
+                    onClick = onVerifyAll,
+                    enabled = !isVerifying,
+                    modifier = Modifier.testTag("settings_verify_all_dbs_button"),
+                ) {
+                    if (isVerifying) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(strings.dbVerify.verifyingAction)
+                    } else {
+                        Text(strings.dbVerify.verifyAllAction)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DbCoveragePill(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    val semantic = LocalMediDeskColors.current
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, semantic.subtleDivider),
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+            )
+        }
+    }
+}
+

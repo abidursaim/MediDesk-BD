@@ -4,6 +4,39 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
+/**
+ * Scalable self-populating Bangladeshi medicine catalog table.
+ * Populated via streaming GitHub JSON sync (CatalogSyncWorker) and
+ * live internet auto-learn lookups (MedEx BD / OpenRouter :online).
+ */
+@Entity(
+    tableName = "medicines",
+    indices = [
+        Index(value = ["brandName"]),
+        Index(value = ["genericName"]),
+        Index(value = ["manufacturer"]),
+        Index(value = ["lastUpdated"]),
+    ],
+)
+data class MedicineEntity(
+    @PrimaryKey val id: String,
+    val brandName: String,
+    val strength: String,
+    val dosageForm: String,
+    val genericName: String,
+    val manufacturer: String,
+    val unitPriceBdt: Double = 0.0,
+    val stripPriceBdt: Double? = null,
+    val packInfo: String? = null,
+    val indication: String? = null,
+    val adultDose: String? = null,
+    val childDose: String? = null,
+    val counselingNote: String? = null,
+    val sourceUrl: String? = null,
+    val lastUpdated: Long = System.currentTimeMillis(),
+    val source: String = "Auto-Sync DB",
+)
+
 @Entity(
     tableName = "cached_medicines",
     indices = [
@@ -26,6 +59,12 @@ data class CachedMedicineEntity(
     val updatedAt: Long = System.currentTimeMillis(),
     val sourceModel: String = "",
     val webGrounded: Boolean = false,
+    val unitPriceBdt: Double = 0.0,
+    val stripPriceBdt: Double? = null,
+    val packSize: String? = null,
+    val lastUpdated: Long = System.currentTimeMillis(),
+    val priceSource: String = "Local Cache",
+    val customNote: String? = null,
 )
 
 @Entity(tableName = "cached_variant_queries")

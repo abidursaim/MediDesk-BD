@@ -7,6 +7,9 @@ on:
       - master
     tags:
       - "v*"
+    paths-ignore:
+      - 'data/**'
+      - 'scripts/**'
   pull_request:
     branches:
       - main

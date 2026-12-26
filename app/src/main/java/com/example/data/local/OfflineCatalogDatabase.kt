@@ -19,6 +19,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.Locale
 
 data class CatalogStats(
@@ -28,6 +29,42 @@ data class CatalogStats(
     val liveUpdatedCount: Int = 0,
 ) {
     val isReady: Boolean get() = brandCount > 0
+}
+
+data class DatabaseVerificationReport(
+    val integrityOk: Boolean = false,
+    val schemaVersion: Int = 0,
+    val dbFileSizeBytes: Long = 0L,
+    val isWritable: Boolean = false,
+    val brandCount: Int = 0,
+    val genericCount: Int = 0,
+    val companyCount: Int = 0,
+    val pricedBrandsCount: Int = 0,
+    val packInfoBrandsCount: Int = 0,
+    val darBrandsCount: Int = 0,
+    val liveUpdatedBrandsCount: Int = 0,
+    val liveUpdatedGenericsCount: Int = 0,
+    val genericsWithIndications: Int = 0,
+    val genericsWithDosage: Int = 0,
+    val genericsWithModeOfAction: Int = 0,
+    val genericsWithInteractions: Int = 0,
+    val genericsWithPrecautions: Int = 0,
+    val genericsWithContraindications: Int = 0,
+    val genericsWithSideEffects: Int = 0,
+    val genericsWithPregnancyInfo: Int = 0,
+    val genericsWithOverdose: Int = 0,
+    val genericsWithStorage: Int = 0,
+    val lastOnlineSyncAt: Long = 0L,
+    val verifiedAt: Long = 0L,
+    val roomIntegrityOk: Boolean = false,
+    val roomSavedMedicinesCount: Int = 0,
+    val roomBookmarkedCount: Int = 0,
+    val roomVariantQueriesCount: Int = 0,
+    val roomDbSizeBytes: Long = 0L,
+    val remoteManifestVerified: Boolean = false,
+    val remoteManifestSha256: String? = null,
+) {
+    val allDatabasesHealthy: Boolean get() = integrityOk && brandCount > 0 && roomIntegrityOk
 }
 
 /**
@@ -174,6 +211,76 @@ class OfflineCatalogDatabase(private val context: Context) {
             0
         }
         CatalogStats(brands, generics, companies, liveUpdated)
+    }
+
+    suspend fun verifyDatabaseIntegrity(): DatabaseVerificationReport = withContext(Dispatchers.IO) {
+        val db = ensureReady() ?: return@withContext DatabaseVerificationReport(
+            integrityOk = false,
+            verifiedAt = System.currentTimeMillis(),
+        )
+        val dbFile = context.getDatabasePath(DB_NAME)
+        val quickOk = runCatching {
+            db.rawQuery("PRAGMA quick_check", null).use { cur ->
+                cur.moveToFirst() && cur.getString(0).equals("ok", ignoreCase = true)
+            }
+        }.getOrDefault(false)
+
+        val brandCols = tableColumns(db, "brands")
+        val genCols = tableColumns(db, "generics")
+        val hasBrandLive = "last_online_updated_at" in brandCols
+        val hasGenLive = "last_online_updated_at" in genCols
+        val hasOverdose = "overdose_effects" in genCols
+        val hasStorage = "storage_conditions" in genCols
+
+        val brandCount = scalarInt(db, "SELECT COUNT(*) FROM brands")
+        val genericCount = scalarInt(db, "SELECT COUNT(*) FROM generics")
+        val companyCount = scalarInt(db, "SELECT COUNT(*) FROM companies")
+
+        val pricedCount = scalarInt(db, "SELECT COUNT(*) FROM brands WHERE TRIM(price) != ''")
+        val packCount = if ("pack_info" in brandCols) {
+            scalarInt(db, "SELECT COUNT(*) FROM brands WHERE TRIM(pack_info) != ''")
+        } else 0
+        val darCount = scalarInt(db, "SELECT COUNT(*) FROM brands WHERE TRIM(dar) != ''")
+        val liveBrands = if (hasBrandLive) {
+            scalarInt(db, "SELECT COUNT(*) FROM brands WHERE last_online_updated_at > 0")
+        } else 0
+        val liveGenerics = if (hasGenLive) {
+            scalarInt(db, "SELECT COUNT(*) FROM generics WHERE last_online_updated_at > 0")
+        } else 0
+
+        val maxBrandSync = if (hasBrandLive) scalarLong(db, "SELECT MAX(last_online_updated_at) FROM brands") else 0L
+        val maxGenSync = if (hasGenLive) scalarLong(db, "SELECT MAX(last_online_updated_at) FROM generics") else 0L
+
+        DatabaseVerificationReport(
+            integrityOk = quickOk && brandCount > 0 && genericCount > 0,
+            schemaVersion = CATALOG_VERSION,
+            dbFileSizeBytes = if (dbFile.exists()) dbFile.length() else 0L,
+            isWritable = !db.isReadOnly,
+            brandCount = brandCount,
+            genericCount = genericCount,
+            companyCount = companyCount,
+            pricedBrandsCount = pricedCount,
+            packInfoBrandsCount = packCount,
+            darBrandsCount = darCount,
+            liveUpdatedBrandsCount = liveBrands,
+            liveUpdatedGenericsCount = liveGenerics,
+            genericsWithIndications = scalarInt(db, "SELECT COUNT(*) FROM generics WHERE TRIM(indication) != ''"),
+            genericsWithDosage = scalarInt(db, "SELECT COUNT(*) FROM generics WHERE TRIM(dose) != ''"),
+            genericsWithModeOfAction = scalarInt(db, "SELECT COUNT(*) FROM generics WHERE TRIM(mode_of_action) != ''"),
+            genericsWithInteractions = scalarInt(db, "SELECT COUNT(*) FROM generics WHERE TRIM(interaction) != ''"),
+            genericsWithPrecautions = scalarInt(db, "SELECT COUNT(*) FROM generics WHERE TRIM(precaution) != ''"),
+            genericsWithContraindications = scalarInt(db, "SELECT COUNT(*) FROM generics WHERE TRIM(contra_indication) != ''"),
+            genericsWithSideEffects = scalarInt(db, "SELECT COUNT(*) FROM generics WHERE TRIM(side_effect) != ''"),
+            genericsWithPregnancyInfo = scalarInt(db, "SELECT COUNT(*) FROM generics WHERE TRIM(pregnancy_category) != ''"),
+            genericsWithOverdose = if (hasOverdose) {
+                scalarInt(db, "SELECT COUNT(*) FROM generics WHERE TRIM(overdose_effects) != ''")
+            } else 0,
+            genericsWithStorage = if (hasStorage) {
+                scalarInt(db, "SELECT COUNT(*) FROM generics WHERE TRIM(storage_conditions) != ''")
+            } else 0,
+            lastOnlineSyncAt = maxOf(maxBrandSync, maxGenSync),
+            verifiedAt = System.currentTimeMillis(),
+        )
     }
 
     suspend fun searchByBrand(rawQuery: String, limit: Int = 80): List<VariantSuggestion> =
@@ -406,8 +513,19 @@ class OfflineCatalogDatabase(private val context: Context) {
         totalCount to items
     }
 
-    suspend fun installValidatedDatabase(downloadedTempFile: File): Boolean = withContext(Dispatchers.IO) {
+    suspend fun installValidatedDatabase(
+        downloadedTempFile: File,
+        expectedSha256: String? = null,
+    ): Boolean = withContext(Dispatchers.IO) {
         if (!downloadedTempFile.exists() || downloadedTempFile.length() < 1_000_000L) return@withContext false
+
+        // Optional SHA-256 verification when remote catalog manifest supplies a checksum
+        if (!expectedSha256.isNullOrBlank()) {
+            val actualSha = computeFileSha256(downloadedTempFile)
+            if (actualSha == null || !actualSha.equals(expectedSha256.trim(), ignoreCase = true)) {
+                return@withContext false
+            }
+        }
 
         // Verify SQLite magic header ("SQLite format 3") before attempting to open
         val headerOk = runCatching {
@@ -1267,6 +1385,25 @@ class OfflineCatalogDatabase(private val context: Context) {
             if (cur.moveToFirst()) cur.getInt(0) else 0
         }
     }
+
+    private fun scalarLong(db: SQLiteDatabase, sql: String): Long {
+        return db.rawQuery(sql, null).use { cur ->
+            if (cur.moveToFirst()) cur.getLong(0) else 0L
+        }
+    }
+
+    private fun computeFileSha256(file: File): String? = runCatching {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(32 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        digest.digest().joinToString("") { "%02x".format(it) }
+    }.getOrNull()
 
     private data class BrandRow(
         val id: Int,

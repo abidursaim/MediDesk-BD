@@ -3,18 +3,23 @@ package com.example.data.repository
 import com.example.data.local.CachedMedicineEntity
 import com.example.data.local.CachedVariantQueryEntity
 import com.example.data.local.MedicineDao
+import com.example.data.local.MedicineEntity
 import com.example.data.local.OfflineCatalogDatabase
 import com.example.data.local.SettingsStore
 import com.example.data.local.SyncMetadata
 import com.example.data.model.AiChatMessage
+import com.example.data.model.AiClinicalGuidePayload
 import com.example.data.model.AiGuidedResponse
 import com.example.data.model.AiProvider
+import com.example.data.model.AlternativeBrand
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
 import com.example.data.model.BackupMedicineEntry
 import com.example.data.model.BackupVariantEntry
 import com.example.data.model.CachedMedicineRecord
 import com.example.data.model.CachedVariantQueryResult
+import com.example.data.model.DEFAULT_REMOTE_CATALOG_URL
+import com.example.data.model.DosageSection
 import com.example.data.model.LookupError
 import com.example.data.model.MediDeskBackup
 import com.example.data.model.MedicineDetailPayload
@@ -25,10 +30,13 @@ import com.example.data.model.VariantSuggestion
 import com.example.data.remote.ApiResult
 import com.example.data.remote.AppUpdateCheckResult
 import com.example.data.remote.AppUpdaterClient
+import com.example.data.remote.CatalogSyncProgress
 import com.example.data.remote.LiveFetchResult
 import com.example.data.remote.LiveMedicineCatalogClient
 import com.example.data.remote.OpenRouterClient
 import com.example.data.remote.RemoteCatalogManifest
+import com.example.data.remote.RemoteCatalogSyncClient
+import com.example.data.remote.RemoteCatalogSyncResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
@@ -56,6 +64,7 @@ class MediDeskRepository(
     private val openRouterClient: OpenRouterClient = OpenRouterClient(),
     private val appUpdaterClient: AppUpdaterClient = AppUpdaterClient(),
     private val liveCatalogClient: LiveMedicineCatalogClient = LiveMedicineCatalogClient(),
+    private val remoteCatalogSyncClient: RemoteCatalogSyncClient = RemoteCatalogSyncClient(),
     private val catalogDb: OfflineCatalogDatabase? = null,
 ) {
     private val moshi = openRouterClient.moshi
@@ -68,6 +77,8 @@ class MediDeskRepository(
     val modelPresetsMapFlow: Flow<Map<AiProvider, List<ModelPreset>>> = settingsStore.modelPresetsMapFlow
     val syncMetadataFlow: Flow<SyncMetadata> = settingsStore.syncMetadataFlow
     val disclaimerDismissedFlow: Flow<Boolean> = settingsStore.disclaimerDismissedFlow
+
+    val catalogMedicineCountFlow: Flow<Int> = dao.observeCatalogMedicineCount()
 
     val recentMedicinesFlow: Flow<List<CachedMedicineRecord>> =
         dao.observeRecentMedicines()
@@ -88,6 +99,10 @@ class MediDeskRepository(
 
     suspend fun getSyncMetadata(): SyncMetadata = settingsStore.getSyncMetadata()
 
+    suspend fun getCatalogMedicineCount(): Int = withContext(Dispatchers.IO) {
+        dao.getCatalogMedicineCount()
+    }
+
     suspend fun saveSettings(settings: AppSettings) = settingsStore.updateSettings(settings)
 
     suspend fun updateThemeMode(mode: ThemeMode) = settingsStore.updateThemeMode(mode)
@@ -95,6 +110,138 @@ class MediDeskRepository(
     suspend fun updateLanguage(language: AppLanguage) = settingsStore.updateLanguage(language)
 
     suspend fun dismissDisclaimer() = settingsStore.dismissDisclaimer()
+
+    suspend fun syncFullRemoteCatalog(
+        remoteUrl: String,
+        onProgress: (CatalogSyncProgress) -> Unit = {},
+    ): Result<RemoteCatalogSyncResult> {
+        val targetUrl = remoteUrl.trim().ifBlank { DEFAULT_REMOTE_CATALOG_URL }
+        val result = remoteCatalogSyncClient.downloadAndSyncCatalog(
+            dao = dao,
+            remoteUrl = targetUrl,
+            onProgress = onProgress,
+        )
+        result.onSuccess { summary ->
+            settingsStore.markFullCatalogSynced(totalInRoom = summary.totalInRoom)
+        }
+        return result
+    }
+
+    suspend fun searchRoomCatalog(
+        rawQuery: String,
+        byGeneric: Boolean,
+        limit: Int = 80,
+    ): List<VariantSuggestion> = withContext(Dispatchers.IO) {
+        val q = rawQuery.trim()
+        if (q.length < 2) return@withContext emptyList()
+        val escaped = escapeLike(q)
+        val entities = if (byGeneric) {
+            dao.searchCatalogByGeneric(
+                exactQuery = q,
+                prefixPattern = "$escaped%",
+                pattern = "%$escaped%",
+                limit = limit,
+            )
+        } else {
+            dao.searchCatalogByBrand(
+                exactQuery = q,
+                prefixPattern = "$escaped%",
+                pattern = "%$escaped%",
+                limit = limit,
+            )
+        }
+        entities.map { it.toVariantSuggestion() }
+    }
+
+    suspend fun findAlternativeBrandsInRoom(
+        genericName: String,
+        preferredStrength: String = "",
+    ): List<VariantSuggestion> = withContext(Dispatchers.IO) {
+        if (genericName.isBlank()) return@withContext emptyList()
+        dao.findAlternativesByGeneric(
+            genericName = genericName.trim(),
+            preferredStrength = preferredStrength.trim(),
+            limit = 150,
+        ).map { it.toVariantSuggestion() }
+    }
+
+    suspend fun getRoomCatalogDetail(variant: VariantSuggestion): CachedMedicineRecord? =
+        withContext(Dispatchers.IO) {
+            val entity = dao.findCatalogByExactVariant(
+                brandName = variant.brandName.trim(),
+                strength = variant.strength.trim(),
+                dosageForm = variant.dosageForm.trim(),
+            ) ?: return@withContext null
+
+            val alternatives = if (entity.genericName.isNotBlank()) {
+                dao.findAlternativesByGeneric(entity.genericName, entity.strength, 80)
+                    .map { alt ->
+                        AlternativeBrand(
+                            brandName = alt.brandName,
+                            strengthAndForm = listOf(alt.strength, alt.dosageForm)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" "),
+                            company = alt.manufacturer,
+                            approxMrpBdt = if (alt.unitPriceBdt > 0.0) {
+                                String.format(Locale.US, "৳%.2f/pc", alt.unitPriceBdt)
+                            } else {
+                                "Price unavailable"
+                            },
+                            packInfo = alt.packInfo,
+                            priceUncertain = alt.unitPriceBdt <= 0.0,
+                        )
+                    }
+            } else {
+                emptyList()
+            }
+
+            val cachedMeta = dao.getMedicineByKey(variant.cacheKey)
+                ?: dao.findMedicineByExactVariant(entity.brandName, entity.strength, entity.dosageForm)
+            val detail = MedicineDetailPayload(
+                searchedBrand = entity.brandName,
+                genericName = entity.genericName,
+                strength = entity.strength,
+                dosageForm = entity.dosageForm,
+                alternatives = alternatives,
+                uses = entity.indication?.split("\n")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty(),
+                adultDose = DosageSection(
+                    isAvailable = !entity.adultDose.isNullOrBlank(),
+                    summary = entity.adultDose.orEmpty(),
+                ),
+                childDose = DosageSection(
+                    isAvailable = !entity.childDose.isNullOrBlank(),
+                    summary = entity.childDose ?: "Not recommended / Consult a physician for pediatric dosing.",
+                ),
+                dataNote = entity.counselingNote,
+                approxMrpBdt = if (entity.unitPriceBdt > 0.0) {
+                    String.format(Locale.US, "৳%.2f/pc", entity.unitPriceBdt)
+                } else {
+                    null
+                },
+                packInfo = entity.packInfo,
+                manufacturer = entity.manufacturer.takeIf { it.isNotBlank() },
+                precautions = entity.counselingNote,
+                lastOnlineUpdatedAt = entity.lastUpdated,
+                liveSourceUrl = entity.sourceUrl,
+            )
+
+            CachedMedicineRecord(
+                cacheKey = cachedMeta?.cacheKey ?: variant.cacheKey,
+                detail = detail,
+                isBookmarked = cachedMeta?.isBookmarked ?: false,
+                lastAccessedAt = System.currentTimeMillis(),
+                updatedAt = entity.lastUpdated,
+                sourceModel = entity.source,
+                webGrounded = entity.source.equals("Live Web", ignoreCase = true),
+                loadedFromCache = true,
+                unitPriceBdt = entity.unitPriceBdt,
+                stripPriceBdt = entity.stripPriceBdt,
+                packSize = entity.packInfo,
+                lastUpdated = entity.lastUpdated,
+                priceSource = entity.source,
+                customNote = cachedMeta?.customNote,
+            )
+        }
 
     suspend fun searchWithAi(
         query: String,
@@ -118,66 +265,374 @@ class MediDeskRepository(
         return res
     }
 
+    /**
+     * Searches MedEx BD live and automatically learns/upserts hits into Room (`medicines`)
+     * so future searches work offline immediately.
+     */
     suspend fun searchLiveOnlineBrands(rawQuery: String): LiveFetchResult<List<VariantSuggestion>> =
-        liveCatalogClient.searchLiveBrands(rawQuery)
+        withContext(Dispatchers.IO) {
+            when (val res = liveCatalogClient.searchLiveBrands(rawQuery)) {
+                is LiveFetchResult.Failure -> res
+                is LiveFetchResult.Success -> {
+                    if (res.data.isNotEmpty()) {
+                        val now = System.currentTimeMillis()
+                        val entities = res.data.map { hit ->
+                            val existing = dao.findCatalogByExactVariant(hit.brandName, hit.strength, hit.dosageForm)
+                            val parsedUnit = parseUnitPrice(hit.approxMrpBdt)
+                            val id = existing?.id ?: RemoteCatalogSyncClient.buildMedicineId(
+                                hit.brandName,
+                                hit.strength,
+                                hit.dosageForm,
+                                hit.manufacturer,
+                            )
+                            MedicineEntity(
+                                id = id,
+                                brandName = hit.brandName,
+                                strength = hit.strength,
+                                dosageForm = hit.dosageForm,
+                                genericName = hit.genericName.ifBlank { existing?.genericName.orEmpty() },
+                                manufacturer = hit.manufacturer.ifBlank { existing?.manufacturer.orEmpty() },
+                                unitPriceBdt = if (parsedUnit > 0.0) parsedUnit else existing?.unitPriceBdt ?: 0.0,
+                                stripPriceBdt = if (parsedUnit > 0.0) {
+                                    RemoteCatalogSyncClient.computeDefaultStripPrice(parsedUnit, hit.dosageForm)
+                                } else {
+                                    existing?.stripPriceBdt
+                                },
+                                packInfo = hit.packInfo ?: existing?.packInfo,
+                                indication = existing?.indication,
+                                adultDose = existing?.adultDose,
+                                childDose = existing?.childDose,
+                                counselingNote = existing?.counselingNote,
+                                sourceUrl = existing?.sourceUrl,
+                                lastUpdated = now,
+                                source = "Live Web",
+                            )
+                        }
+                        dao.upsertCatalogMedicines(entities)
+                    }
+                    res
+                }
+            }
+        }
 
+    /**
+     * Fetches the latest BDT price & full details using MedEx BD live HTML first,
+     * falling back to OpenRouter `:online` / `perplexity/sonar` web search if configured.
+     * Always auto-upserts into BOTH `medicines` and `cached_medicines`, preserving bookmarks & notes.
+     * If offline/unreachable and an existing cached record is available, returns it marked offline fallback.
+     */
     suspend fun refreshLiveMedicineOnline(
         variant: VariantSuggestion,
         existingRecord: CachedMedicineRecord? = null,
+        settings: AppSettings? = null,
     ): LiveFetchResult<CachedMedicineRecord> = withContext(Dispatchers.IO) {
-        when (val live = liveCatalogClient.fetchLiveMedicineDetail(variant)) {
-            is LiveFetchResult.Failure -> live
-            is LiveFetchResult.Success -> {
-                val bundle = live.data
-                catalogDb?.applyLiveMedicineBundle(bundle)
+        val medExResult = liveCatalogClient.fetchLiveMedicineDetail(variant)
+        if (medExResult is LiveFetchResult.Success) {
+            val bundle = medExResult.data
+            catalogDb?.applyLiveMedicineBundle(bundle)
 
-                val key = existingRecord?.cacheKey
-                    ?: listOf(
-                        bundle.detail.searchedBrand,
-                        bundle.detail.genericName,
-                        bundle.detail.strength,
-                        bundle.detail.dosageForm,
-                    ).joinToString("|") { normalizeKey(it) }.ifBlank { variant.cacheKey }
+            val now = bundle.detail.lastOnlineUpdatedAt ?: System.currentTimeMillis()
+            val unitPrice = parseUnitPrice(bundle.detail.approxMrpBdt)
+            val stripPrice = RemoteCatalogSyncClient.computeDefaultStripPrice(unitPrice, bundle.detail.dosageForm)
 
-                val existingDb = dao.getMedicineByKey(key)
-                    ?: dao.findMedicineByExactVariant(
-                        brandName = bundle.detail.searchedBrand.trim(),
-                        strength = bundle.detail.strength.trim(),
-                        dosageForm = bundle.detail.dosageForm.trim(),
-                    )
-                val targetKey = existingDb?.cacheKey ?: key
-                val preservedBookmark = existingRecord?.isBookmarked ?: existingDb?.isBookmarked ?: false
-                val now = bundle.detail.lastOnlineUpdatedAt ?: System.currentTimeMillis()
-
-                dao.upsertMedicine(
-                    CachedMedicineEntity(
-                        cacheKey = targetKey,
-                        brandName = bundle.detail.searchedBrand.ifBlank { variant.brandName },
+            // Auto-learn brand + all same-strength alternates into Room `medicines` table
+            val catalogEntities = ArrayList<MedicineEntity>()
+            val primaryId = dao.findCatalogByExactVariant(
+                bundle.detail.searchedBrand,
+                bundle.detail.strength,
+                bundle.detail.dosageForm,
+            )?.id ?: RemoteCatalogSyncClient.buildMedicineId(
+                bundle.detail.searchedBrand,
+                bundle.detail.strength,
+                bundle.detail.dosageForm,
+                bundle.detail.manufacturer.orEmpty(),
+            )
+            catalogEntities.add(
+                MedicineEntity(
+                    id = primaryId,
+                    brandName = bundle.detail.searchedBrand.ifBlank { variant.brandName },
+                    strength = bundle.detail.strength.ifBlank { variant.strength },
+                    dosageForm = bundle.detail.dosageForm.ifBlank { variant.dosageForm },
+                    genericName = bundle.detail.genericName.ifBlank { variant.genericName },
+                    manufacturer = bundle.detail.manufacturer.orEmpty().ifBlank { variant.manufacturer },
+                    unitPriceBdt = unitPrice,
+                    stripPriceBdt = stripPrice,
+                    packInfo = bundle.detail.packInfo,
+                    indication = bundle.detail.uses.joinToString("\n").takeIf { it.isNotBlank() },
+                    adultDose = bundle.detail.adultDose.summary.takeIf { it.isNotBlank() },
+                    childDose = bundle.detail.childDose.summary.takeIf { it.isNotBlank() },
+                    counselingNote = bundle.detail.precautions,
+                    sourceUrl = bundle.detail.liveSourceUrl,
+                    lastUpdated = now,
+                    source = "Live Web",
+                ),
+            )
+            bundle.syncedBrands.take(120).forEach { row ->
+                val rowUnit = parseUnitPrice(row.unitPriceDisplay)
+                val rowId = RemoteCatalogSyncClient.buildMedicineId(
+                    row.brandName,
+                    row.strength,
+                    row.dosageForm,
+                    row.company,
+                )
+                catalogEntities.add(
+                    MedicineEntity(
+                        id = rowId,
+                        brandName = row.brandName,
+                        strength = row.strength,
+                        dosageForm = row.dosageForm,
                         genericName = bundle.detail.genericName.ifBlank { variant.genericName },
-                        strength = bundle.detail.strength.ifBlank { variant.strength },
-                        dosageForm = bundle.detail.dosageForm.ifBlank { variant.dosageForm },
-                        therapeuticClass = bundle.detail.therapeuticClass,
-                        detailJson = detailAdapter.toJson(bundle.detail),
-                        isBookmarked = preservedBookmark,
-                        lastAccessedAt = now,
-                        updatedAt = now,
-                        sourceModel = OfflineCatalogDatabase.LIVE_SYNCED_CATALOG_LABEL,
-                        webGrounded = true,
+                        manufacturer = row.company,
+                        unitPriceBdt = rowUnit,
+                        stripPriceBdt = RemoteCatalogSyncClient.computeDefaultStripPrice(rowUnit, row.dosageForm),
+                        packInfo = row.packInfo,
+                        sourceUrl = row.url.takeIf { it.startsWith("https://") },
+                        lastUpdated = now,
+                        source = "Live Web",
                     ),
                 )
+            }
+            dao.upsertCatalogMedicines(catalogEntities.distinctBy { it.id })
 
-                LiveFetchResult.Success(
-                    CachedMedicineRecord(
-                        cacheKey = targetKey,
-                        detail = bundle.detail,
-                        isBookmarked = preservedBookmark,
-                        lastAccessedAt = now,
-                        updatedAt = now,
-                        sourceModel = OfflineCatalogDatabase.LIVE_SYNCED_CATALOG_LABEL,
-                        webGrounded = true,
-                        loadedFromCache = false,
+            val saved = upsertCachedDetailRecord(
+                variant = variant,
+                detail = bundle.detail,
+                existingRecord = existingRecord,
+                unitPrice = unitPrice,
+                stripPrice = stripPrice,
+                packSize = bundle.detail.packInfo,
+                sourceModel = OfflineCatalogDatabase.LIVE_SYNCED_CATALOG_LABEL,
+                priceSource = "Live Web",
+                now = now,
+            )
+            return@withContext LiveFetchResult.Success(saved)
+        }
+
+        // Secondary live lookup: OpenRouter :online / perplexity/sonar web search if API key is set
+        val openRouterKey = settings?.apiKeyFor(AiProvider.OPENROUTER).orEmpty()
+        if (settings != null && openRouterKey.isNotBlank()) {
+            val queryLabel = listOf(variant.brandName, variant.strength, variant.dosageForm)
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+            when (val webRes = openRouterClient.fetchLiveMarketPriceViaOpenRouter(queryLabel, variant.manufacturer, settings)) {
+                is ApiResult.Success -> {
+                    val live = webRes.data
+                    val now = System.currentTimeMillis()
+                    val unitStr = if (live.unitPriceBdt > 0.0) {
+                        String.format(Locale.US, "৳%.2f/pc", live.unitPriceBdt)
+                    } else {
+                        null
+                    }
+                    val stripVal = live.stripPriceBdt
+                        ?: RemoteCatalogSyncClient.computeDefaultStripPrice(live.unitPriceBdt, live.dosageForm.ifBlank { variant.dosageForm })
+                    val packText = live.packInfo?.takeIf { it.isNotBlank() }
+                        ?: if (stripVal != null && stripVal > 0.0) {
+                            String.format(Locale.US, "10's strip: ৳ %.2f", stripVal)
+                        } else {
+                            null
+                        }
+
+                    val existingAlts = existingRecord?.detail?.alternatives.orEmpty()
+                    val mergedAlts = if (existingAlts.isNotEmpty()) {
+                        existingAlts.map { alt ->
+                            if (alt.brandName.equals(live.brandName.ifBlank { variant.brandName }, ignoreCase = true) && unitStr != null) {
+                                alt.copy(approxMrpBdt = unitStr, packInfo = packText ?: alt.packInfo, priceUncertain = false)
+                            } else {
+                                alt
+                            }
+                        }
+                    } else {
+                        live.alternatives.filter { it.isNotBlank() }.map { altName ->
+                            AlternativeBrand(
+                                brandName = altName.trim(),
+                                strengthAndForm = listOf(live.strength, live.dosageForm).filter { it.isNotBlank() }.joinToString(" "),
+                                company = "",
+                                approxMrpBdt = "Price unavailable",
+                            )
+                        }
+                    }
+
+                    val detail = MedicineDetailPayload(
+                        searchedBrand = live.brandName.ifBlank { variant.brandName },
+                        genericName = live.genericName.ifBlank { variant.genericName },
+                        strength = live.strength.ifBlank { variant.strength },
+                        dosageForm = live.dosageForm.ifBlank { variant.dosageForm },
+                        therapeuticClass = existingRecord?.detail?.therapeuticClass.orEmpty(),
+                        alternatives = mergedAlts,
+                        uses = live.indication.takeIf { it.isNotBlank() }?.let { listOf(it) }
+                            ?: existingRecord?.detail?.uses.orEmpty(),
+                        adultDose = if (live.adultDose.isNotBlank()) {
+                            DosageSection(isAvailable = true, summary = live.adultDose)
+                        } else {
+                            existingRecord?.detail?.adultDose ?: DosageSection()
+                        },
+                        childDose = if (live.childDose.isNotBlank()) {
+                            DosageSection(isAvailable = true, summary = live.childDose)
+                        } else {
+                            existingRecord?.detail?.childDose ?: DosageSection(isAvailable = false, summary = "Consult a physician for pediatric dosing.")
+                        },
+                        dataNote = "Verified via OpenRouter live web search (${webRes.modelUsed})",
+                        approxMrpBdt = unitStr ?: existingRecord?.detail?.approxMrpBdt,
+                        packInfo = packText ?: existingRecord?.detail?.packInfo,
+                        manufacturer = live.manufacturer.ifBlank { variant.manufacturer }.takeIf { it.isNotBlank() },
+                        precautions = live.counselingNote.takeIf { it.isNotBlank() } ?: existingRecord?.detail?.precautions,
+                        lastOnlineUpdatedAt = now,
+                    )
+
+                    val catId = dao.findCatalogByExactVariant(
+                        detail.searchedBrand,
+                        detail.strength,
+                        detail.dosageForm,
+                    )?.id ?: RemoteCatalogSyncClient.buildMedicineId(
+                        detail.searchedBrand,
+                        detail.strength,
+                        detail.dosageForm,
+                        detail.manufacturer.orEmpty(),
+                    )
+                    dao.upsertCatalogMedicine(
+                        MedicineEntity(
+                            id = catId,
+                            brandName = detail.searchedBrand,
+                            strength = detail.strength,
+                            dosageForm = detail.dosageForm,
+                            genericName = detail.genericName,
+                            manufacturer = detail.manufacturer.orEmpty(),
+                            unitPriceBdt = live.unitPriceBdt,
+                            stripPriceBdt = stripVal,
+                            packInfo = packText,
+                            indication = live.indication.takeIf { it.isNotBlank() },
+                            adultDose = live.adultDose.takeIf { it.isNotBlank() },
+                            childDose = live.childDose.takeIf { it.isNotBlank() },
+                            counselingNote = live.counselingNote.takeIf { it.isNotBlank() },
+                            lastUpdated = now,
+                            source = "Live Web",
+                        ),
+                    )
+
+                    val saved = upsertCachedDetailRecord(
+                        variant = variant,
+                        detail = detail,
+                        existingRecord = existingRecord,
+                        unitPrice = live.unitPriceBdt,
+                        stripPrice = stripVal,
+                        packSize = packText,
+                        sourceModel = webRes.modelUsed,
+                        priceSource = "Live Web",
+                        now = now,
+                    )
+                    return@withContext LiveFetchResult.Success(saved)
+                }
+                is ApiResult.Failure -> Unit
+            }
+        }
+
+        // Safe offline fallback: never break the screen when offline if we already have cached data.
+        if (existingRecord != null) {
+            return@withContext LiveFetchResult.Success(
+                existingRecord.copy(isOfflineFallback = true),
+            )
+        }
+        when (medExResult) {
+            is LiveFetchResult.Failure -> medExResult
+            is LiveFetchResult.Success -> LiveFetchResult.Failure("Live price unavailable.")
+        }
+    }
+
+    /**
+     * Searches OpenRouter `:online` web search when offline catalog & MedEx search return 0 matches,
+     * auto-saving the result directly into Room `medicines` so it works offline afterward.
+     */
+    suspend fun searchLiveMarketViaOpenRouterFallback(
+        query: String,
+        settings: AppSettings,
+    ): ApiResult<List<VariantSuggestion>> = withContext(Dispatchers.IO) {
+        when (val res = openRouterClient.fetchLiveMarketPriceViaOpenRouter(query, null, settings)) {
+            is ApiResult.Failure -> res
+            is ApiResult.Success -> {
+                val live = res.data
+                val now = System.currentTimeMillis()
+                val stripVal = live.stripPriceBdt
+                    ?: RemoteCatalogSyncClient.computeDefaultStripPrice(live.unitPriceBdt, live.dosageForm)
+                val id = RemoteCatalogSyncClient.buildMedicineId(
+                    live.brandName,
+                    live.strength,
+                    live.dosageForm,
+                    live.manufacturer,
+                )
+                dao.upsertCatalogMedicine(
+                    MedicineEntity(
+                        id = id,
+                        brandName = live.brandName,
+                        strength = live.strength,
+                        dosageForm = live.dosageForm,
+                        genericName = live.genericName,
+                        manufacturer = live.manufacturer,
+                        unitPriceBdt = live.unitPriceBdt,
+                        stripPriceBdt = stripVal,
+                        packInfo = live.packInfo,
+                        indication = live.indication.takeIf { it.isNotBlank() },
+                        adultDose = live.adultDose.takeIf { it.isNotBlank() },
+                        childDose = live.childDose.takeIf { it.isNotBlank() },
+                        counselingNote = live.counselingNote.takeIf { it.isNotBlank() },
+                        lastUpdated = now,
+                        source = "Live Web",
                     ),
                 )
+                val suggestion = VariantSuggestion(
+                    brandName = live.brandName,
+                    genericName = live.genericName,
+                    strength = live.strength,
+                    dosageForm = live.dosageForm,
+                    manufacturer = live.manufacturer,
+                    approxMrpBdt = if (live.unitPriceBdt > 0.0) {
+                        String.format(Locale.US, "৳%.2f/pc", live.unitPriceBdt)
+                    } else null,
+                    packInfo = live.packInfo,
+                )
+                ApiResult.Success(listOf(suggestion), res.modelUsed, true)
+            }
+        }
+    }
+
+    /**
+     * Fetches or returns cached AI Clinical & Dosage Guide for a generic and stores it in Room.
+     */
+    suspend fun getOrFetchClinicalDosageGuide(
+        genericName: String,
+        strength: String,
+        dosageForm: String,
+        settings: AppSettings,
+        forceRefresh: Boolean = false,
+    ): ApiResult<AiClinicalGuidePayload> = withContext(Dispatchers.IO) {
+        if (!forceRefresh && genericName.isNotBlank()) {
+            val cached = dao.getCachedGuideForGeneric(genericName.trim())
+            if (cached != null && !cached.indication.isNullOrBlank()) {
+                return@withContext ApiResult.Success(
+                    data = AiClinicalGuidePayload(
+                        indication = cached.indication.orEmpty(),
+                        adultDose = cached.adultDose.orEmpty(),
+                        childDose = cached.childDose.orEmpty(),
+                        counselingNote = cached.counselingNote.orEmpty(),
+                    ),
+                    modelUsed = "Local Cache",
+                    webGrounded = false,
+                )
+            }
+        }
+        when (val api = openRouterClient.fetchClinicalDosageGuide(genericName, strength, dosageForm, settings)) {
+            is ApiResult.Failure -> api
+            is ApiResult.Success -> {
+                if (genericName.isNotBlank()) {
+                    dao.updateClinicalGuideForGeneric(
+                        genericName = genericName.trim(),
+                        indication = api.data.indication.takeIf { it.isNotBlank() },
+                        adultDose = api.data.adultDose.takeIf { it.isNotBlank() },
+                        childDose = api.data.childDose.takeIf { it.isNotBlank() },
+                        counselingNote = api.data.counselingNote.takeIf { it.isNotBlank() },
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                }
+                api
             }
         }
     }
@@ -212,13 +667,35 @@ class MediDeskRepository(
                     updatedGenerics++
                     updatedBrands += touched
                 }
+                // Also mirror live MedEx brands into Room `medicines` table
+                val now = System.currentTimeMillis()
+                val roomEntities = pkg.brands.take(100).map { row ->
+                    val unit = parseUnitPrice(row.unitPriceDisplay)
+                    MedicineEntity(
+                        id = RemoteCatalogSyncClient.buildMedicineId(row.brandName, row.strength, row.dosageForm, row.company),
+                        brandName = row.brandName,
+                        strength = row.strength,
+                        dosageForm = row.dosageForm,
+                        genericName = pkg.genericName,
+                        manufacturer = row.company,
+                        unitPriceBdt = unit,
+                        stripPriceBdt = RemoteCatalogSyncClient.computeDefaultStripPrice(unit, row.dosageForm),
+                        packInfo = row.packInfo,
+                        indication = pkg.indicationText.takeIf { it.isNotBlank() },
+                        sourceUrl = row.url.takeIf { it.startsWith("https://") },
+                        lastUpdated = now,
+                        source = "Live Web",
+                    )
+                }
+                if (roomEntities.isNotEmpty()) {
+                    dao.upsertCatalogMedicines(roomEntities.distinctBy { it.id })
+                }
             } else {
                 failedCount++
             }
             onProgress(idx + 1, targetGenerics.size)
         }
 
-        // Refresh matching Room cache entries so saved/recent items immediately reflect live prices & full details.
         if (updatedBrands > 0) {
             val existingSaved = dao.getAllMedicines()
             for (entity in existingSaved) {
@@ -231,11 +708,20 @@ class MediDeskRepository(
                     ),
                 ) ?: continue
                 if (fresh.detail.lastOnlineUpdatedAt != null && fresh.updatedAt >= entity.updatedAt) {
+                    val freshUnit = parseUnitPrice(fresh.detail.approxMrpBdt)
                     dao.upsertMedicine(
                         entity.copy(
                             therapeuticClass = fresh.detail.therapeuticClass.ifBlank { entity.therapeuticClass },
                             detailJson = detailAdapter.toJson(fresh.detail),
                             updatedAt = fresh.updatedAt,
+                            lastUpdated = fresh.updatedAt,
+                            unitPriceBdt = if (freshUnit > 0.0) freshUnit else entity.unitPriceBdt,
+                            stripPriceBdt = RemoteCatalogSyncClient.computeDefaultStripPrice(
+                                if (freshUnit > 0.0) freshUnit else entity.unitPriceBdt,
+                                entity.dosageForm,
+                            ),
+                            packSize = fresh.detail.packInfo ?: entity.packSize,
+                            priceSource = "Live Web",
                             sourceModel = fresh.sourceModel,
                             webGrounded = true,
                         ),
@@ -357,10 +843,7 @@ class MediDeskRepository(
         withContext(Dispatchers.IO) {
             val normalized = normalizeKey(rawQuery)
             if (normalized.length < 2) return@withContext emptyList()
-            val escaped = normalized
-                .replace("\\", "\\\\")
-                .replace("%", "\\%")
-                .replace("_", "\\_")
+            val escaped = escapeLike(normalized)
             val matches = dao.searchLocalMedicines(pattern = "%$escaped%", limit = 50)
             matches.map { entity ->
                 val detail = runCatching { detailAdapter.fromJson(entity.detailJson) }.getOrNull()
@@ -374,7 +857,12 @@ class MediDeskRepository(
                     strength = entity.strength,
                     dosageForm = entity.dosageForm,
                     manufacturer = matchedBrand?.company.orEmpty(),
-                    approxMrpBdt = matchedBrand?.approxMrpBdt,
+                    approxMrpBdt = if (entity.unitPriceBdt > 0.0) {
+                        String.format(Locale.US, "৳%.2f/pc", entity.unitPriceBdt)
+                    } else {
+                        matchedBrand?.approxMrpBdt
+                    },
+                    packInfo = entity.packSize ?: matchedBrand?.packInfo,
                 )
             }
         }
@@ -404,18 +892,10 @@ class MediDeskRepository(
             if (detail != null) {
                 val now = System.currentTimeMillis()
                 dao.touchLastAccessed(key, now)
-                return@withContext RepoResult.Success(
-                    CachedMedicineRecord(
-                        cacheKey = existing.cacheKey,
-                        detail = detail,
-                        isBookmarked = existing.isBookmarked,
-                        lastAccessedAt = now,
-                        updatedAt = existing.updatedAt,
-                        sourceModel = existing.sourceModel,
-                        webGrounded = existing.webGrounded,
-                        loadedFromCache = true,
-                    ),
-                )
+                val cachedRecord = existing.toRecord(overrideDetail = detail, overrideAccessed = now)
+                if (cachedRecord != null) {
+                    return@withContext RepoResult.Success(cachedRecord)
+                }
             }
         }
 
@@ -424,6 +904,9 @@ class MediDeskRepository(
             is ApiResult.Success -> {
                 val now = System.currentTimeMillis()
                 val preservedBookmark = existing?.isBookmarked ?: false
+                val unitPrice = parseUnitPrice(api.data.approxMrpBdt ?: variant.approxMrpBdt)
+                val stripPrice = RemoteCatalogSyncClient.computeDefaultStripPrice(unitPrice, api.data.dosageForm.ifBlank { variant.dosageForm })
+                val priceSource = if (api.webGrounded) "Live Web" else "Local Cache"
                 if (settings.saveHistory || existing != null) {
                     val entity = CachedMedicineEntity(
                         cacheKey = key,
@@ -438,6 +921,12 @@ class MediDeskRepository(
                         updatedAt = now,
                         sourceModel = api.modelUsed,
                         webGrounded = api.webGrounded,
+                        unitPriceBdt = unitPrice,
+                        stripPriceBdt = stripPrice,
+                        packSize = api.data.packInfo ?: variant.packInfo,
+                        lastUpdated = now,
+                        priceSource = priceSource,
+                        customNote = existing?.customNote,
                     )
                     dao.upsertMedicine(entity)
                 }
@@ -451,6 +940,12 @@ class MediDeskRepository(
                         sourceModel = api.modelUsed,
                         webGrounded = api.webGrounded,
                         loadedFromCache = false,
+                        unitPriceBdt = unitPrice,
+                        stripPriceBdt = stripPrice,
+                        packSize = api.data.packInfo ?: variant.packInfo,
+                        lastUpdated = now,
+                        priceSource = priceSource,
+                        customNote = existing?.customNote,
                     ),
                 )
             }
@@ -464,6 +959,7 @@ class MediDeskRepository(
                 dao.setBookmark(record.cacheKey, newValue)
             } else {
                 val now = System.currentTimeMillis()
+                val unitPrice = if (record.unitPriceBdt > 0.0) record.unitPriceBdt else parseUnitPrice(record.detail.approxMrpBdt)
                 dao.upsertMedicine(
                     CachedMedicineEntity(
                         cacheKey = record.cacheKey,
@@ -478,6 +974,13 @@ class MediDeskRepository(
                         updatedAt = record.updatedAt,
                         sourceModel = record.sourceModel,
                         webGrounded = record.webGrounded,
+                        unitPriceBdt = unitPrice,
+                        stripPriceBdt = record.stripPriceBdt
+                            ?: RemoteCatalogSyncClient.computeDefaultStripPrice(unitPrice, record.detail.dosageForm),
+                        packSize = record.packSize ?: record.detail.packInfo,
+                        lastUpdated = record.lastUpdated.takeIf { it > 0L } ?: record.updatedAt,
+                        priceSource = record.priceSource,
+                        customNote = record.customNote,
                     ),
                 )
             }
@@ -490,6 +993,7 @@ class MediDeskRepository(
             if (existing != null) {
                 dao.touchLastAccessed(record.cacheKey, now)
             } else {
+                val unitPrice = if (record.unitPriceBdt > 0.0) record.unitPriceBdt else parseUnitPrice(record.detail.approxMrpBdt)
                 dao.upsertMedicine(
                     CachedMedicineEntity(
                         cacheKey = record.cacheKey,
@@ -504,6 +1008,13 @@ class MediDeskRepository(
                         updatedAt = record.updatedAt,
                         sourceModel = record.sourceModel,
                         webGrounded = record.webGrounded,
+                        unitPriceBdt = unitPrice,
+                        stripPriceBdt = record.stripPriceBdt
+                            ?: RemoteCatalogSyncClient.computeDefaultStripPrice(unitPrice, record.detail.dosageForm),
+                        packSize = record.packSize ?: record.detail.packInfo,
+                        lastUpdated = record.lastUpdated.takeIf { it > 0L } ?: record.updatedAt,
+                        priceSource = record.priceSource,
+                        customNote = record.customNote,
                     ),
                 )
             }
@@ -571,6 +1082,7 @@ class MediDeskRepository(
                 .filter { it.cacheKey.isNotBlank() && (it.detail.searchedBrand.isNotBlank() || it.detail.genericName.isNotBlank()) }
                 .sortedByDescending { it.updatedAt }
                 .map { entry ->
+                    val unitPrice = parseUnitPrice(entry.detail.approxMrpBdt)
                     CachedMedicineEntity(
                         cacheKey = normalizeKey(entry.cacheKey),
                         brandName = entry.detail.searchedBrand,
@@ -584,6 +1096,11 @@ class MediDeskRepository(
                         updatedAt = entry.updatedAt,
                         sourceModel = entry.sourceModel,
                         webGrounded = entry.webGrounded,
+                        unitPriceBdt = unitPrice,
+                        stripPriceBdt = RemoteCatalogSyncClient.computeDefaultStripPrice(unitPrice, entry.detail.dosageForm),
+                        packSize = entry.detail.packInfo,
+                        lastUpdated = entry.updatedAt,
+                        priceSource = if (entry.webGrounded) "Live Web" else "Local Cache",
                     )
                 }
                 .distinctBy { it.cacheKey }
@@ -607,19 +1124,125 @@ class MediDeskRepository(
         }
     }
 
-    private fun CachedMedicineEntity.toRecord(): CachedMedicineRecord? {
-        val detail = runCatching { detailAdapter.fromJson(detailJson) }.getOrNull() ?: return null
+    private suspend fun upsertCachedDetailRecord(
+        variant: VariantSuggestion,
+        detail: MedicineDetailPayload,
+        existingRecord: CachedMedicineRecord?,
+        unitPrice: Double,
+        stripPrice: Double?,
+        packSize: String?,
+        sourceModel: String,
+        priceSource: String,
+        now: Long,
+    ): CachedMedicineRecord {
+        val key = existingRecord?.cacheKey
+            ?: listOf(
+                detail.searchedBrand,
+                detail.genericName,
+                detail.strength,
+                detail.dosageForm,
+            ).joinToString("|") { normalizeKey(it) }.ifBlank { variant.cacheKey }
+
+        val existingDb = dao.getMedicineByKey(key)
+            ?: dao.findMedicineByExactVariant(
+                brandName = detail.searchedBrand.trim(),
+                strength = detail.strength.trim(),
+                dosageForm = detail.dosageForm.trim(),
+            )
+        val targetKey = existingDb?.cacheKey ?: key
+        val preservedBookmark = existingRecord?.isBookmarked ?: existingDb?.isBookmarked ?: false
+        val preservedNote = existingRecord?.customNote ?: existingDb?.customNote
+
+        dao.upsertMedicine(
+            CachedMedicineEntity(
+                cacheKey = targetKey,
+                brandName = detail.searchedBrand.ifBlank { variant.brandName },
+                genericName = detail.genericName.ifBlank { variant.genericName },
+                strength = detail.strength.ifBlank { variant.strength },
+                dosageForm = detail.dosageForm.ifBlank { variant.dosageForm },
+                therapeuticClass = detail.therapeuticClass,
+                detailJson = detailAdapter.toJson(detail),
+                isBookmarked = preservedBookmark,
+                lastAccessedAt = now,
+                updatedAt = now,
+                sourceModel = sourceModel,
+                webGrounded = true,
+                unitPriceBdt = unitPrice,
+                stripPriceBdt = stripPrice,
+                packSize = packSize,
+                lastUpdated = now,
+                priceSource = priceSource,
+                customNote = preservedNote,
+            ),
+        )
+
+        return CachedMedicineRecord(
+            cacheKey = targetKey,
+            detail = detail,
+            isBookmarked = preservedBookmark,
+            lastAccessedAt = now,
+            updatedAt = now,
+            sourceModel = sourceModel,
+            webGrounded = true,
+            loadedFromCache = false,
+            unitPriceBdt = unitPrice,
+            stripPriceBdt = stripPrice,
+            packSize = packSize,
+            lastUpdated = now,
+            priceSource = priceSource,
+            customNote = preservedNote,
+        )
+    }
+
+    private fun MedicineEntity.toVariantSuggestion(): VariantSuggestion = VariantSuggestion(
+        brandName = brandName,
+        genericName = genericName,
+        strength = strength,
+        dosageForm = dosageForm,
+        manufacturer = manufacturer,
+        approxMrpBdt = if (unitPriceBdt > 0.0) {
+            String.format(Locale.US, "৳%.2f/pc", unitPriceBdt)
+        } else {
+            null
+        },
+        packInfo = packInfo,
+    )
+
+    private fun CachedMedicineEntity.toRecord(
+        overrideDetail: MedicineDetailPayload? = null,
+        overrideAccessed: Long = lastAccessedAt,
+    ): CachedMedicineRecord? {
+        val detail = overrideDetail ?: runCatching { detailAdapter.fromJson(detailJson) }.getOrNull() ?: return null
+        val resolvedUnit = if (unitPriceBdt > 0.0) unitPriceBdt else parseUnitPrice(detail.approxMrpBdt)
         return CachedMedicineRecord(
             cacheKey = cacheKey,
             detail = detail,
             isBookmarked = isBookmarked,
-            lastAccessedAt = lastAccessedAt,
+            lastAccessedAt = overrideAccessed,
             updatedAt = updatedAt,
             sourceModel = sourceModel,
             webGrounded = webGrounded,
             loadedFromCache = true,
+            unitPriceBdt = resolvedUnit,
+            stripPriceBdt = stripPriceBdt ?: RemoteCatalogSyncClient.computeDefaultStripPrice(resolvedUnit, dosageForm),
+            packSize = packSize ?: detail.packInfo,
+            lastUpdated = lastUpdated.takeIf { it > 0L } ?: updatedAt,
+            priceSource = priceSource,
+            customNote = customNote,
         )
     }
+
+    private fun parseUnitPrice(raw: String?): Double {
+        if (raw.isNullOrBlank()) return 0.0
+        val m = Regex("""(\d+(?:,\d{3})*(?:\.\d+)?)""").find(raw) ?: return 0.0
+        return m.groupValues[1].replace(",", "").toDoubleOrNull()?.takeIf { it > 0.0 } ?: 0.0
+    }
+
+    private fun escapeLike(input: String): String =
+        input.lowercase(Locale.ROOT)
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
 
     private fun normalizeKey(input: String): String =
         input.lowercase(Locale.ROOT).trim().replace(Regex("\\s+"), " ")

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,8 +39,11 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -71,6 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.OfflineCatalogDatabase
+import com.example.data.model.AiClinicalGuidePayload
 import com.example.data.model.AlternativeBrand
 import com.example.data.model.AppLanguage
 import com.example.data.model.CachedMedicineRecord
@@ -81,6 +86,7 @@ import com.example.ui.theme.BookmarkGold
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalMediDeskColors
 import com.example.ui.util.MedicinePriceFormatter
+import com.example.ui.util.PriceFreshnessFormatter
 import com.example.ui.viewmodel.DetailUiState
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -95,12 +101,16 @@ fun MedicineDetailView(
     detailState: DetailUiState,
     isRefreshing: Boolean,
     isRefreshingOnline: Boolean = false,
+    isLoadingClinicalGuide: Boolean = false,
+    clinicalGuide: AiClinicalGuidePayload? = null,
     hasApiKey: Boolean,
     showPrices: Boolean,
     showSafetyNotes: Boolean,
     alternativeFilter: String,
     onAlternativeFilterChange: (String) -> Unit,
     onSelectAlternative: (AlternativeBrand) -> Unit,
+    onShowAlternativeBrands: (String, String) -> Unit = { _, _ -> },
+    onRequestClinicalGuide: (Boolean) -> Unit = {},
     onToggleBookmark: (CachedMedicineRecord) -> Unit,
     onRefreshFromAi: () -> Unit,
     onRefreshLiveOnline: () -> Unit = {},
@@ -488,8 +498,180 @@ fun MedicineDetailView(
                                                         color = Color.White.copy(alpha = 0.85f),
                                                     )
                                                 }
+                                                val freshnessText = remember(
+                                                    record.unitPriceBdt,
+                                                    record.lastUpdated,
+                                                    record.priceSource,
+                                                    record.isOfflineFallback,
+                                                    strings.dbVerify,
+                                                    strings.language,
+                                                ) {
+                                                    PriceFreshnessFormatter.formatUnitPriceWithFreshness(
+                                                        unitPriceBdt = record.unitPriceBdt,
+                                                        lastUpdatedMillis = record.lastUpdated,
+                                                        priceSource = record.priceSource,
+                                                        isOfflineFallback = record.isOfflineFallback,
+                                                        dbVerify = strings.dbVerify,
+                                                        language = strings.language,
+                                                    )
+                                                }
+                                                Text(
+                                                    text = freshnessText,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (record.isOfflineFallback) {
+                                                        Color(0xFFFFE082)
+                                                    } else {
+                                                        Color.White.copy(alpha = 0.90f)
+                                                    },
+                                                    modifier = Modifier.testTag("detail_price_freshness_badge"),
+                                                )
                                             }
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "detail_quick_actions") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = onRefreshLiveOnline,
+                            enabled = !isRefreshingOnline,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("refresh_latest_bdt_price_button"),
+                        ) {
+                            if (isRefreshingOnline) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Public,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(strings.dbVerify.refreshLatestPriceButton)
+                        }
+
+                        if (detail.genericName.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = { onShowAlternativeBrands(detail.genericName, detail.strength) },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("show_alternative_brands_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SwapHoriz,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Show Alternative Brands (Same Generic)")
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = { onRequestClinicalGuide(clinicalGuide != null) },
+                            enabled = !isLoadingClinicalGuide,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("ai_clinical_guide_button"),
+                        ) {
+                            if (isLoadingClinicalGuide) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                if (clinicalGuide == null) {
+                                    "AI Clinical & Dosage Guide"
+                                } else {
+                                    "Refresh AI Clinical & Dosage Guide"
+                                },
+                            )
+                        }
+
+                        if (clinicalGuide != null) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ai_clinical_guide_card"),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Text(
+                                            text = "AI Clinical & Dosage Guide",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                    if (clinicalGuide.indication.isNotBlank()) {
+                                        LabeledMonographText(
+                                            label = "Indication",
+                                            content = clinicalGuide.indication,
+                                        )
+                                    }
+                                    if (clinicalGuide.adultDose.isNotBlank()) {
+                                        LabeledMonographText(
+                                            label = strings.adultDoseTitle,
+                                            content = clinicalGuide.adultDose,
+                                        )
+                                    }
+                                    if (clinicalGuide.childDose.isNotBlank()) {
+                                        LabeledMonographText(
+                                            label = strings.childDoseTitle,
+                                            content = clinicalGuide.childDose,
+                                        )
+                                    }
+                                    if (clinicalGuide.counselingNote.isNotBlank()) {
+                                        LabeledMonographText(
+                                            label = "Counseling Note",
+                                            content = clinicalGuide.counselingNote,
+                                        )
                                     }
                                 }
                             }

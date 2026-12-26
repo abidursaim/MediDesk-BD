@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStoreFile
 import com.example.data.model.AiProvider
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
+import com.example.data.model.DEFAULT_REMOTE_CATALOG_URL
 import com.example.data.model.FontScaleMode
 import com.example.data.model.ModelListCache
 import com.example.data.model.ModelPreset
@@ -48,6 +49,7 @@ data class SyncMetadata(
     val lastDbUpdateCheckAt: Long = 0L,
     val lastAiModelUpdateAt: Long = 0L,
     val remoteDbVersion: String = "Bundled 51k DB",
+    val lastFullCatalogSyncAt: Long = 0L,
 )
 
 class SettingsStore(context: Context) {
@@ -86,6 +88,7 @@ class SettingsStore(context: Context) {
         val AUTO_UPDATE_DATABASE = booleanPreferencesKey("auto_update_database")
         val AUTO_UPDATE_AI_MODELS = booleanPreferencesKey("auto_update_ai_models")
         val GITHUB_REPO = stringPreferencesKey("github_repo")
+        val REMOTE_CATALOG_URL = stringPreferencesKey("remote_catalog_url")
         val SHOW_PRICES = booleanPreferencesKey("show_prices")
         val SHOW_SAFETY_NOTES = booleanPreferencesKey("show_safety_notes")
         val SAVE_HISTORY = booleanPreferencesKey("save_history")
@@ -99,6 +102,7 @@ class SettingsStore(context: Context) {
         val LAST_APP_CHECK_AT = longPreferencesKey("last_app_check_at")
         val LAST_DB_CHECK_AT = longPreferencesKey("last_db_check_at")
         val LAST_AI_UPDATE_AT = longPreferencesKey("last_ai_update_at")
+        val LAST_FULL_CATALOG_SYNC_AT = longPreferencesKey("last_full_catalog_sync_at")
         val REMOTE_DB_VERSION = stringPreferencesKey("remote_db_version")
         val DISCLAIMER_DISMISSED = booleanPreferencesKey("disclaimer_dismissed")
     }
@@ -163,6 +167,7 @@ class SettingsStore(context: Context) {
             autoUpdateDatabase = prefs[Keys.AUTO_UPDATE_DATABASE] ?: true,
             autoUpdateAiModels = prefs[Keys.AUTO_UPDATE_AI_MODELS] ?: true,
             githubRepo = prefs[Keys.GITHUB_REPO]?.takeIf { it.isNotBlank() } ?: "abidursaim/MediDesk-BD",
+            remoteCatalogUrl = prefs[Keys.REMOTE_CATALOG_URL]?.takeIf { it.isNotBlank() } ?: DEFAULT_REMOTE_CATALOG_URL,
             showPrices = prefs[Keys.SHOW_PRICES] ?: true,
             showSafetyNotes = prefs[Keys.SHOW_SAFETY_NOTES] ?: true,
             saveHistory = prefs[Keys.SAVE_HISTORY] ?: true,
@@ -205,6 +210,7 @@ class SettingsStore(context: Context) {
             lastDbUpdateCheckAt = prefs[Keys.LAST_DB_CHECK_AT] ?: 0L,
             lastAiModelUpdateAt = prefs[Keys.LAST_AI_UPDATE_AT] ?: 0L,
             remoteDbVersion = prefs[Keys.REMOTE_DB_VERSION] ?: "Bundled 51k DB",
+            lastFullCatalogSyncAt = prefs[Keys.LAST_FULL_CATALOG_SYNC_AT] ?: 0L,
         )
     }
 
@@ -249,6 +255,7 @@ class SettingsStore(context: Context) {
             prefs[Keys.AUTO_UPDATE_DATABASE] = settings.autoUpdateDatabase
             prefs[Keys.AUTO_UPDATE_AI_MODELS] = settings.autoUpdateAiModels
             prefs[Keys.GITHUB_REPO] = settings.githubRepo.trim().ifBlank { "abidursaim/MediDesk-BD" }
+            prefs[Keys.REMOTE_CATALOG_URL] = settings.remoteCatalogUrl.trim().ifBlank { DEFAULT_REMOTE_CATALOG_URL }
             prefs[Keys.SHOW_PRICES] = settings.showPrices
             prefs[Keys.SHOW_SAFETY_NOTES] = settings.showSafetyNotes
             prefs[Keys.SAVE_HISTORY] = settings.saveHistory
@@ -291,6 +298,14 @@ class SettingsStore(context: Context) {
             if (!versionLabel.isNullOrBlank()) {
                 prefs[Keys.REMOTE_DB_VERSION] = versionLabel
             }
+        }
+    }
+
+    suspend fun markFullCatalogSynced(totalInRoom: Int, checkedAt: Long = System.currentTimeMillis()) {
+        dataStore.edit { prefs ->
+            prefs[Keys.LAST_FULL_CATALOG_SYNC_AT] = checkedAt
+            prefs[Keys.LAST_DB_CHECK_AT] = checkedAt
+            prefs[Keys.REMOTE_DB_VERSION] = "Room Sync ($totalInRoom items)"
         }
     }
 

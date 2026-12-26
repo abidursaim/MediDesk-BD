@@ -426,4 +426,31 @@ class ExampleRobolectricTest {
             composeRule.onAllNodesWithTag("big_btn_company_search").fetchSemanticsNodes().isNotEmpty()
         }
     }
+
+    @Test
+    fun `verifyDatabaseIntegrity reports real counts and Settings shows verified database card`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = OfflineCatalogDatabase(context)
+        val report = db.verifyDatabaseIntegrity()
+        assertTrue("Expected PRAGMA quick_check integrityOk", report.integrityOk)
+        assertTrue("Expected > 50,000 brands, got ${report.brandCount}", report.brandCount > 50_000)
+        assertTrue("Expected > 2,000 generics, got ${report.genericCount}", report.genericCount > 2_000)
+        assertTrue("Expected > 400 companies, got ${report.companyCount}", report.companyCount > 400)
+        assertTrue("Expected priced brands > 30,000, got ${report.pricedBrandsCount}", report.pricedBrandsCount > 30_000)
+        assertTrue("Expected DAR brands > 20,000, got ${report.darBrandsCount}", report.darBrandsCount > 20_000)
+        assertTrue("Expected genericsWithIndications > 1,000, got ${report.genericsWithIndications}", report.genericsWithIndications > 1_000)
+        assertTrue("Expected genericsWithDosage > 1,000, got ${report.genericsWithDosage}", report.genericsWithDosage > 1_000)
+
+        composeRule.onNodeWithTag("settings_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_auto_db_update_switch").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_verified_db_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_verify_all_dbs_button").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("settings_db_integrity_badge").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("settings_db_integrity_badge").assertIsDisplayed()
+    }
 }
+

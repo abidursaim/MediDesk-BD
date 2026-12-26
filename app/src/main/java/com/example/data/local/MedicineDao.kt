@@ -9,6 +9,124 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface MedicineDao {
 
+    // ---------- Scalable Auto-Synced Medicine Catalog (`medicines`) ----------
+
+    @Query("SELECT COUNT(*) FROM medicines")
+    fun observeCatalogMedicineCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM medicines")
+    suspend fun getCatalogMedicineCount(): Int
+
+    @Query("SELECT * FROM medicines WHERE id = :id LIMIT 1")
+    suspend fun getCatalogMedicineById(id: String): MedicineEntity?
+
+    @Query("SELECT * FROM medicines WHERE id IN (:ids)")
+    suspend fun getCatalogMedicinesByIds(ids: List<String>): List<MedicineEntity>
+
+    @Query(
+        """
+        SELECT * FROM medicines
+        WHERE brandName LIKE :pattern ESCAPE '\' COLLATE NOCASE
+           OR genericName LIKE :pattern ESCAPE '\' COLLATE NOCASE
+        ORDER BY
+            CASE WHEN LOWER(brandName) = LOWER(:exactQuery) THEN 0
+                 WHEN LOWER(brandName) LIKE LOWER(:prefixPattern) ESCAPE '\' THEN 1
+                 ELSE 2 END,
+            brandName ASC,
+            strength ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun searchCatalogByBrand(
+        exactQuery: String,
+        prefixPattern: String,
+        pattern: String,
+        limit: Int = 80,
+    ): List<MedicineEntity>
+
+    @Query(
+        """
+        SELECT * FROM medicines
+        WHERE genericName LIKE :pattern ESCAPE '\' COLLATE NOCASE
+        ORDER BY
+            CASE WHEN LOWER(genericName) = LOWER(:exactQuery) THEN 0
+                 WHEN LOWER(genericName) LIKE LOWER(:prefixPattern) ESCAPE '\' THEN 1
+                 ELSE 2 END,
+            genericName ASC,
+            brandName ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun searchCatalogByGeneric(
+        exactQuery: String,
+        prefixPattern: String,
+        pattern: String,
+        limit: Int = 100,
+    ): List<MedicineEntity>
+
+    @Query(
+        """
+        SELECT * FROM medicines
+        WHERE LOWER(genericName) = LOWER(:genericName)
+        ORDER BY
+            CASE WHEN :preferredStrength != '' AND LOWER(REPLACE(strength, ' ', '')) = LOWER(REPLACE(:preferredStrength, ' ', '')) THEN 0 ELSE 1 END,
+            brandName ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun findAlternativesByGeneric(
+        genericName: String,
+        preferredStrength: String = "",
+        limit: Int = 150,
+    ): List<MedicineEntity>
+
+    @Query(
+        """
+        SELECT * FROM medicines
+        WHERE LOWER(brandName) = LOWER(:brandName)
+          AND LOWER(REPLACE(strength, ' ', '')) = LOWER(REPLACE(:strength, ' ', ''))
+          AND (:dosageForm = '' OR LOWER(dosageForm) = LOWER(:dosageForm))
+        ORDER BY lastUpdated DESC
+        LIMIT 1
+        """,
+    )
+    suspend fun findCatalogByExactVariant(
+        brandName: String,
+        strength: String,
+        dosageForm: String,
+    ): MedicineEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCatalogMedicine(entity: MedicineEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCatalogMedicines(entities: List<MedicineEntity>)
+
+    @Query(
+        """
+        UPDATE medicines
+        SET indication = :indication,
+            adultDose = :adultDose,
+            childDose = :childDose,
+            counselingNote = :counselingNote,
+            lastUpdated = :updatedAt
+        WHERE LOWER(genericName) = LOWER(:genericName)
+        """,
+    )
+    suspend fun updateClinicalGuideForGeneric(
+        genericName: String,
+        indication: String?,
+        adultDose: String?,
+        childDose: String?,
+        counselingNote: String?,
+        updatedAt: Long,
+    )
+
+    @Query("SELECT * FROM medicines WHERE LOWER(genericName) = LOWER(:genericName) AND indication IS NOT NULL AND indication != '' LIMIT 1")
+    suspend fun getCachedGuideForGeneric(genericName: String): MedicineEntity?
+
+    // ---------- Cached / Bookmarked Details (`cached_medicines`) ----------
+
     @Query("SELECT * FROM cached_medicines ORDER BY lastAccessedAt DESC LIMIT 30")
     fun observeRecentMedicines(): Flow<List<CachedMedicineEntity>>
 

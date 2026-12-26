@@ -1,0 +1,45 @@
+name: Sync Bangladesh Medicine Prices
+
+on:
+  schedule:
+    # Every Sunday at 2:00 AM BST (Saturday 20:00 UTC)
+    - cron: "0 20 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync-medicines:
+    name: Update data/medicines.json from MedEx BD
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip && pip install requests beautifulsoup4
+
+      - name: Run medicine database updater
+        run: python scripts/update_medicines.py
+
+      - name: Commit and push updated catalog
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/medicines.json
+          if git diff --staged --quiet; then
+            echo "No medicine price changes detected."
+            exit 0
+          fi
+          COUNT=$(python -c "import json; print(json.load(open('data/medicines.json', encoding='utf-8')).get('totalCount', 0))")
+          git commit -m "chore(data): auto-sync Bangladesh medicine catalog (${COUNT} items)"
+          git push

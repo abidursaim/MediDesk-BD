@@ -3,6 +3,10 @@ package com.example.data.model
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 
+// Replace <MY_GITHUB_USER>/<MY_REPO> in Settings or here if using your own fork:
+const val DEFAULT_REMOTE_CATALOG_URL =
+    "https://raw.githubusercontent.com/abidursaim/MediDesk-BD/main/data/medicines.json"
+
 @JsonClass(generateAdapter = true)
 data class VariantSuggestion(
     @Json(name = "brandName") val brandName: String = "",
@@ -139,6 +143,31 @@ data class AiChatMessage(
     val timestamp: Long = System.currentTimeMillis(),
 )
 
+@JsonClass(generateAdapter = true)
+data class LiveWebMarketMedicineResult(
+    @Json(name = "brandName") val brandName: String = "",
+    @Json(name = "genericName") val genericName: String = "",
+    @Json(name = "strength") val strength: String = "",
+    @Json(name = "dosageForm") val dosageForm: String = "",
+    @Json(name = "manufacturer") val manufacturer: String = "",
+    @Json(name = "unitPriceBdt") val unitPriceBdt: Double = 0.0,
+    @Json(name = "stripPriceBdt") val stripPriceBdt: Double? = null,
+    @Json(name = "packInfo") val packInfo: String? = null,
+    @Json(name = "indication") val indication: String = "",
+    @Json(name = "adultDose") val adultDose: String = "",
+    @Json(name = "childDose") val childDose: String = "",
+    @Json(name = "counselingNote") val counselingNote: String = "",
+    @Json(name = "alternatives") val alternatives: List<String> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class AiClinicalGuidePayload(
+    @Json(name = "indication") val indication: String = "",
+    @Json(name = "adultDose") val adultDose: String = "",
+    @Json(name = "childDose") val childDose: String = "",
+    @Json(name = "counselingNote") val counselingNote: String = "",
+)
+
 data class CachedMedicineRecord(
     val cacheKey: String,
     val detail: MedicineDetailPayload,
@@ -148,6 +177,13 @@ data class CachedMedicineRecord(
     val sourceModel: String,
     val webGrounded: Boolean,
     val loadedFromCache: Boolean,
+    val unitPriceBdt: Double = 0.0,
+    val stripPriceBdt: Double? = null,
+    val packSize: String? = null,
+    val lastUpdated: Long = updatedAt,
+    val priceSource: String = "Local Cache",
+    val customNote: String? = null,
+    val isOfflineFallback: Boolean = false,
 )
 
 data class CachedVariantQueryResult(
@@ -472,6 +508,7 @@ data class AppSettings(
     val autoUpdateDatabase: Boolean = true,
     val autoUpdateAiModels: Boolean = true,
     val githubRepo: String = "abidursaim/MediDesk-BD",
+    val remoteCatalogUrl: String = DEFAULT_REMOTE_CATALOG_URL,
     val showPrices: Boolean = true,
     val showSafetyNotes: Boolean = true,
     val saveHistory: Boolean = true,

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -48,6 +49,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -88,6 +90,7 @@ import com.example.data.model.CompanySummary
 import com.example.data.model.ReleaseApkAsset
 import com.example.data.model.SearchMode
 import com.example.data.model.VariantSuggestion
+import com.example.data.remote.CatalogSyncProgress
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.i18n.MedicineBnLocalizer
 import com.example.ui.theme.BookmarkGold
@@ -161,11 +164,14 @@ fun SearchHeaderAndResults(
     appUpdateInfo: AppUpdateInfo?,
     appUpdateDownloadState: AppUpdateDownloadState,
     isSyncingDb: Boolean,
+    isDownloadingInitialCatalog: Boolean = false,
+    catalogSyncProgress: CatalogSyncProgress? = null,
     showQuickAccessStrip: Boolean,
     onSelectDashboardAction: (SearchMode) -> Unit,
     onOpenChatbot: () -> Unit,
     onQueryChange: (String) -> Unit,
     onSubmitSearch: (String?, Boolean) -> Unit,
+    onSearchLiveMarketPrice: (String) -> Unit = {},
     onClearSearch: () -> Unit,
     onSelectVariant: (VariantSuggestion) -> Unit,
     onSelectCompany: (CompanySummary) -> Unit,
@@ -228,6 +234,66 @@ fun SearchHeaderAndResults(
                 onOpenReleasePage = onOpenReleasePage,
                 onDismiss = onDismissUpdateBanner,
             )
+        }
+
+        if (isDownloadingInitialCatalog) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("initial_catalog_download_banner"),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Downloading latest Bangladesh medicine catalog...",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    val progress = catalogSyncProgress
+                    if (progress != null && progress.expectedTotal > 0) {
+                        LinearProgressIndicator(
+                            progress = { (progress.syncedCount.toFloat() / progress.expectedTotal.toFloat()).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = "${progress.syncedCount} / ${progress.expectedTotal} medicines • You can search live anytime",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = if (progress != null && progress.syncedCount > 0) {
+                                "${progress.syncedCount} medicines synced • You can search live anytime"
+                            } else {
+                                "Preparing offline index • You can search live anytime"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                        )
+                    }
+                }
+            }
         }
 
         // Dashboard Header & Offline DB Status + Dashboard Update Button
@@ -686,7 +752,14 @@ fun SearchHeaderAndResults(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                if (result.loadedFromCache) {
+                                if (result.note == "Live Market Price • Updated Just Now") {
+                                    StatusPill(
+                                        label = result.note,
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        icon = Icons.Rounded.Public,
+                                    )
+                                } else if (result.loadedFromCache) {
                                     StatusPill(
                                         label = if (isCatalog) strings.badgeOfflineIndex else strings.badgeCachedLocally,
                                         containerColor = semantic.cachedBg,
@@ -730,18 +803,33 @@ fun SearchHeaderAndResults(
                             Column(
                                 modifier = Modifier.padding(24.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text(
                                     text = strings.noVariantsTitle,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                 )
-                                Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = strings.noVariantsHint,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                Button(
+                                    onClick = { onSearchLiveMarketPrice(result.query) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("search_live_market_price_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Public,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Search Live Market Price")
+                                }
                             }
                         }
                     } else if (searchMode == SearchMode.GENERIC) {
