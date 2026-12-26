@@ -314,6 +314,14 @@ fun SearchHeaderAndResults(
                         contentColor = semantic.cachedText,
                         icon = Icons.Rounded.OfflinePin,
                     )
+                    if (catalogStats.liveUpdatedCount > 0) {
+                        StatusPill(
+                            label = strings.badgeLiveUpdatedCount(catalogStats.liveUpdatedCount),
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            icon = Icons.Rounded.Public,
+                        )
+                    }
                 }
                 Surface(
                     onClick = onSyncDbNow,

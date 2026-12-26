@@ -96,6 +96,7 @@ fun AiChatbotScreen(
     isSending: Boolean,
     error: LookupError?,
     activeModelId: String,
+    activeProviderName: String = "",
     showPrices: Boolean,
     onSendMessage: (String) -> Unit,
     onRetryLastMessage: () -> Unit,
@@ -169,8 +170,12 @@ fun AiChatbotScreen(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
+                    val modelSubtitle = listOfNotNull(
+                        activeProviderName.takeIf { it.isNotBlank() },
+                        activeModelId.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
                     Text(
-                        text = "${strings.chatbotSubtitle} · $activeModelId",
+                        text = if (modelSubtitle.isNotBlank()) "${strings.chatbotSubtitle} · $modelSubtitle" else strings.chatbotSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

@@ -1,5 +1,6 @@
 package com.example.data.local
 
+import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.core.content.edit
@@ -9,17 +10,22 @@ import com.example.data.model.CompanySummary
 import com.example.data.model.DosageSection
 import com.example.data.model.MedicineDetailPayload
 import com.example.data.model.VariantSuggestion
+import com.example.data.remote.LiveAlternateBrandRow
+import com.example.data.remote.LiveGenericSyncPackage
+import com.example.data.remote.LiveMedicineFetchBundle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 
 data class CatalogStats(
     val brandCount: Int = 0,
     val genericCount: Int = 0,
     val companyCount: Int = 0,
+    val liveUpdatedCount: Int = 0,
 ) {
     val isReady: Boolean get() = brandCount > 0
 }
@@ -58,33 +64,76 @@ class OfflineCatalogDatabase(private val context: Context) {
                 if (!copied) return@withLock null
             }
 
-            val opened = runCatching {
-                SQLiteDatabase.openDatabase(
-                    dbFile.absolutePath,
-                    null,
-                    SQLiteDatabase.OPEN_READONLY,
-                )
-            }.getOrNull() ?: run {
+            val opened = openWritableWithFallback(dbFile) ?: run {
                 // Retry once by re-copying in case the local copy was corrupted
                 if (!needsCopy && copyAssetToDatabase(dbFile)) {
-                    runCatching {
-                        SQLiteDatabase.openDatabase(
-                            dbFile.absolutePath,
-                            null,
-                            SQLiteDatabase.OPEN_READONLY,
-                        )
-                    }.getOrNull()
+                    openWritableWithFallback(dbFile)
                 } else {
                     null
                 }
             }
 
             if (opened != null) {
+                if (!opened.isReadOnly) {
+                    ensureLiveSyncColumns(opened)
+                }
                 prefs.edit { putInt(KEY_VERSION, CATALOG_VERSION) }
                 database = opened
             }
             opened
         }
+    }
+
+    private fun openWritableWithFallback(dbFile: File): SQLiteDatabase? =
+        runCatching {
+            SQLiteDatabase.openDatabase(
+                dbFile.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READWRITE,
+            )
+        }.getOrNull() ?: runCatching {
+            SQLiteDatabase.openDatabase(
+                dbFile.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READONLY,
+            )
+        }.getOrNull()
+
+    private fun ensureLiveSyncColumns(db: SQLiteDatabase) {
+        val brandCols = tableColumns(db, "brands")
+        val genericCols = tableColumns(db, "generics")
+        runCatching {
+            if ("last_online_updated_at" !in brandCols) {
+                db.execSQL("ALTER TABLE brands ADD COLUMN last_online_updated_at INTEGER NOT NULL DEFAULT 0")
+            }
+            if ("source_url" !in brandCols) {
+                db.execSQL("ALTER TABLE brands ADD COLUMN source_url TEXT NOT NULL DEFAULT ''")
+            }
+            if ("overdose_effects" !in genericCols) {
+                db.execSQL("ALTER TABLE generics ADD COLUMN overdose_effects TEXT NOT NULL DEFAULT ''")
+            }
+            if ("storage_conditions" !in genericCols) {
+                db.execSQL("ALTER TABLE generics ADD COLUMN storage_conditions TEXT NOT NULL DEFAULT ''")
+            }
+            if ("last_online_updated_at" !in genericCols) {
+                db.execSQL("ALTER TABLE generics ADD COLUMN last_online_updated_at INTEGER NOT NULL DEFAULT 0")
+            }
+            if ("source_url" !in genericCols) {
+                db.execSQL("ALTER TABLE generics ADD COLUMN source_url TEXT NOT NULL DEFAULT ''")
+            }
+        }
+    }
+
+    private fun tableColumns(db: SQLiteDatabase, tableName: String): Set<String> {
+        val cols = HashSet<String>()
+        runCatching {
+            db.rawQuery("PRAGMA table_info($tableName)", null).use { cur ->
+                while (cur.moveToNext()) {
+                    cols.add(cur.getString(1).orEmpty().lowercase(Locale.ROOT))
+                }
+            }
+        }
+        return cols
     }
 
     private fun copyAssetToDatabase(target: File): Boolean = runCatching {
@@ -119,7 +168,12 @@ class OfflineCatalogDatabase(private val context: Context) {
         val brands = scalarInt(db, "SELECT COUNT(*) FROM brands")
         val generics = scalarInt(db, "SELECT COUNT(*) FROM generics")
         val companies = scalarInt(db, "SELECT COUNT(*) FROM companies")
-        CatalogStats(brands, generics, companies)
+        val liveUpdated = if ("last_online_updated_at" in tableColumns(db, "brands")) {
+            scalarInt(db, "SELECT COUNT(*) FROM brands WHERE last_online_updated_at > 0")
+        } else {
+            0
+        }
+        CatalogStats(brands, generics, companies, liveUpdated)
     }
 
     suspend fun searchByBrand(rawQuery: String, limit: Int = 80): List<VariantSuggestion> =
@@ -408,11 +462,284 @@ class OfflineCatalogDatabase(private val context: Context) {
                 copyAssetToDatabase(target)
                 return@withLock false
             }
-            database = runCatching {
-                SQLiteDatabase.openDatabase(target.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
-            }.getOrNull()
+            val reopened = openWritableWithFallback(target)
+            if (reopened != null && !reopened.isReadOnly) {
+                ensureLiveSyncColumns(reopened)
+            }
+            database = reopened
             database != null
         }
+    }
+
+    suspend fun applyLiveMedicineBundle(bundle: LiveMedicineFetchBundle): Int =
+        withContext(Dispatchers.IO) {
+            val db = ensureReady() ?: return@withContext 0
+            if (db.isReadOnly) return@withContext 0
+            val detail = bundle.detail
+            val now = detail.lastOnlineUpdatedAt ?: System.currentTimeMillis()
+            val pkg = LiveGenericSyncPackage(
+                genericName = detail.genericName,
+                genericUrl = detail.liveSourceUrl.orEmpty(),
+                therapeuticClass = detail.therapeuticClass,
+                indicationText = bundle.rawIndicationText.ifBlank { detail.uses.joinToString("\n") },
+                rawDoseText = bundle.rawDoseText.ifBlank {
+                    listOfNotNull(
+                        detail.adultDose.summary.takeIf { it.isNotBlank() },
+                        detail.childDose.summary.takeIf { detail.childDose.isAvailable && it.isNotBlank() },
+                    ).joinToString("\n")
+                },
+                modeOfAction = detail.modeOfAction,
+                interaction = detail.interaction,
+                contraindications = detail.contraindications,
+                precautions = detail.precautions,
+                sideEffects = detail.sideEffects,
+                pregnancyCategory = detail.pregnancyCategory,
+                overdoseEffects = detail.overdoseEffects,
+                storageConditions = detail.storageConditions,
+                brands = buildList {
+                    addAll(bundle.syncedBrands)
+                    if (bundle.syncedBrands.none {
+                            it.brandName.equals(detail.searchedBrand, ignoreCase = true) &&
+                                normalizeStrength(it.strength) == normalizeStrength(detail.strength)
+                        }
+                    ) {
+                        add(
+                            LiveAlternateBrandRow(
+                                url = detail.liveSourceUrl.orEmpty(),
+                                brandName = detail.searchedBrand,
+                                dosageForm = detail.dosageForm,
+                                strength = detail.strength,
+                                company = detail.manufacturer.orEmpty(),
+                                unitPriceDisplay = detail.approxMrpBdt.orEmpty(),
+                                packInfo = detail.packInfo,
+                            ),
+                        )
+                    }
+                },
+            )
+            applyLiveGenericPackageInternal(db, pkg, now, explicitBrandDar = detail.searchedBrand to detail.dar)
+        }
+
+    suspend fun applyLiveGenericPackage(pkg: LiveGenericSyncPackage): Int =
+        withContext(Dispatchers.IO) {
+            val db = ensureReady() ?: return@withContext 0
+            if (db.isReadOnly) return@withContext 0
+            applyLiveGenericPackageInternal(db, pkg, System.currentTimeMillis(), explicitBrandDar = null)
+        }
+
+    private suspend fun applyLiveGenericPackageInternal(
+        db: SQLiteDatabase,
+        pkg: LiveGenericSyncPackage,
+        updatedAt: Long,
+        explicitBrandDar: Pair<String, String?>?,
+    ): Int = mutex.withLock {
+        if (pkg.genericName.isBlank()) return@withLock 0
+        var updatedCount = 0
+        var companyAdded = false
+        db.beginTransaction()
+        try {
+            val genericId = findOrCreateGeneric(db, pkg, updatedAt)
+            val companyCache = HashMap<String, Int>()
+            for (row in pkg.brands) {
+                val brandName = row.brandName.trim()
+                if (brandName.isEmpty()) continue
+                val companyName = row.company.trim().ifBlank { "Unknown" }
+                val (companyId, createdNewCompany) = companyCache[companyName.lowercase(Locale.ROOT)]?.let {
+                    it to false
+                } ?: run {
+                    val found = findOrCreateCompany(db, companyName)
+                    companyCache[companyName.lowercase(Locale.ROOT)] = found.first
+                    found
+                }
+                if (createdNewCompany) companyAdded = true
+
+                val bNorm = normalizeText(brandName)
+                val sNorm = normalizeStrength(row.strength)
+                val fNorm = normalizeText(row.dosageForm)
+                val darOverride = if (explicitBrandDar != null &&
+                    explicitBrandDar.first.equals(brandName, ignoreCase = true)
+                ) {
+                    explicitBrandDar.second?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
+
+                val existingIds = findMatchingBrandIds(db, bNorm, genericId, sNorm, fNorm)
+                if (existingIds.isNotEmpty()) {
+                    for (id in existingIds) {
+                        val cv = ContentValues().apply {
+                            if (row.unitPriceDisplay.isNotBlank()) put("price", row.unitPriceDisplay.trim())
+                            if (!row.packInfo.isNullOrBlank()) put("pack_info", row.packInfo.trim())
+                            if (row.company.isNotBlank()) put("company_id", companyId)
+                            if (row.dosageForm.isNotBlank()) {
+                                put("form", row.dosageForm.trim())
+                                put("form_norm", fNorm)
+                            }
+                            if (row.strength.isNotBlank()) {
+                                put("strength", row.strength.trim())
+                                put("strength_norm", sNorm)
+                            }
+                            if (!darOverride.isNullOrBlank()) put("dar", darOverride)
+                            put("last_online_updated_at", updatedAt)
+                            if (row.url.isNotBlank()) put("source_url", row.url.trim())
+                        }
+                        if (cv.size() > 0) {
+                            updatedCount += db.update("brands", cv, "id = ?", arrayOf(id.toString()))
+                        }
+                    }
+                } else {
+                    val cv = ContentValues().apply {
+                        put("brand_name", brandName)
+                        put("brand_name_norm", bNorm)
+                        put("generic_id", genericId)
+                        put("company_id", companyId)
+                        put("strength", row.strength.trim())
+                        put("strength_norm", sNorm)
+                        put("form", row.dosageForm.trim())
+                        put("form_norm", fNorm)
+                        put("price", row.unitPriceDisplay.trim())
+                        put("pack_info", row.packInfo?.trim().orEmpty())
+                        put("dar", darOverride.orEmpty())
+                        put("med_type", "allopathic")
+                        put("last_online_updated_at", updatedAt)
+                        put("source_url", row.url.trim())
+                    }
+                    if (db.insert("brands", null, cv) > 0L) {
+                        updatedCount++
+                    }
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        if (companyAdded || updatedCount > 0) {
+            cachedCompanies = null
+        }
+        updatedCount
+    }
+
+    private fun findOrCreateGeneric(
+        db: SQLiteDatabase,
+        pkg: LiveGenericSyncPackage,
+        updatedAt: Long,
+    ): Int {
+        val gNorm = normalizeText(pkg.genericName)
+        val baseNorm = stripSaltSuffix(gNorm)
+        val existingId: Int? = db.rawQuery(
+            """
+            SELECT id FROM generics
+            WHERE name_norm = ? OR base_norm = ? OR name_norm = ? OR base_norm = ?
+            ORDER BY
+                CASE
+                    WHEN name_norm = ? THEN 0
+                    WHEN name_norm = ? THEN 1
+                    WHEN base_norm = ? THEN 2
+                    ELSE 3
+                END
+            LIMIT 1
+            """.trimIndent(),
+            arrayOf(gNorm, gNorm, baseNorm, baseNorm, gNorm, baseNorm, baseNorm),
+        ).use { cur -> if (cur.moveToFirst()) cur.getInt(0) else null }
+
+        val values = ContentValues().apply {
+            if (pkg.therapeuticClass.isNotBlank()) put("therapeutic_class", pkg.therapeuticClass.trim())
+            if (pkg.indicationText.isNotBlank()) put("indication", pkg.indicationText.trim())
+            if (pkg.rawDoseText.isNotBlank()) put("dose", pkg.rawDoseText.trim())
+            if (!pkg.precautions.isNullOrBlank()) put("precaution", pkg.precautions.trim())
+            if (!pkg.contraindications.isNullOrBlank()) put("contra_indication", pkg.contraindications.trim())
+            if (!pkg.sideEffects.isNullOrBlank()) put("side_effect", pkg.sideEffects.trim())
+            if (!pkg.interaction.isNullOrBlank()) put("interaction", pkg.interaction.trim())
+            if (!pkg.modeOfAction.isNullOrBlank()) put("mode_of_action", pkg.modeOfAction.trim())
+            if (!pkg.pregnancyCategory.isNullOrBlank()) put("pregnancy_category", pkg.pregnancyCategory.trim())
+            if (!pkg.overdoseEffects.isNullOrBlank()) put("overdose_effects", pkg.overdoseEffects.trim())
+            if (!pkg.storageConditions.isNullOrBlank()) put("storage_conditions", pkg.storageConditions.trim())
+            put("last_online_updated_at", updatedAt)
+            if (pkg.genericUrl.isNotBlank()) put("source_url", pkg.genericUrl.trim())
+        }
+
+        if (existingId != null) {
+            db.update("generics", values, "id = ?", arrayOf(existingId.toString()))
+            return existingId
+        }
+
+        val nextId = scalarInt(db, "SELECT COALESCE(MAX(id), 0) + 1 FROM generics")
+        values.put("id", nextId)
+        values.put("name", pkg.genericName.trim())
+        values.put("name_norm", gNorm)
+        values.put("base_norm", baseNorm)
+        db.insert("generics", null, values)
+        return nextId
+    }
+
+    private fun findOrCreateCompany(db: SQLiteDatabase, companyName: String): Pair<Int, Boolean> {
+        val trimmed = companyName.trim()
+        val found = db.rawQuery(
+            "SELECT id FROM companies WHERE LOWER(TRIM(name)) = LOWER(?) LIMIT 1",
+            arrayOf(trimmed),
+        ).use { cur -> if (cur.moveToFirst()) cur.getInt(0) else null }
+        if (found != null) return found to false
+
+        val nextId = scalarInt(db, "SELECT COALESCE(MAX(id), 0) + 1 FROM companies")
+        val cv = ContentValues().apply {
+            put("id", nextId)
+            put("name", trimmed)
+        }
+        db.insert("companies", null, cv)
+        return nextId to true
+    }
+
+    private fun findMatchingBrandIds(
+        db: SQLiteDatabase,
+        bNorm: String,
+        genericId: Int,
+        sNorm: String,
+        fNorm: String,
+    ): List<Int> {
+        val ids = ArrayList<Int>()
+        if (sNorm.isNotEmpty() && fNorm.isNotEmpty()) {
+            db.rawQuery(
+                "SELECT id FROM brands WHERE brand_name_norm = ? AND generic_id = ? AND strength_norm = ? AND form_norm = ?",
+                arrayOf(bNorm, genericId.toString(), sNorm, fNorm),
+            ).use { cur ->
+                while (cur.moveToNext()) ids.add(cur.getInt(0))
+            }
+            if (ids.isNotEmpty()) return ids
+        }
+        if (sNorm.isNotEmpty()) {
+            db.rawQuery(
+                "SELECT id FROM brands WHERE brand_name_norm = ? AND generic_id = ? AND strength_norm = ?",
+                arrayOf(bNorm, genericId.toString(), sNorm),
+            ).use { cur ->
+                while (cur.moveToNext()) ids.add(cur.getInt(0))
+            }
+            if (ids.isNotEmpty()) return ids
+        }
+        return ids
+    }
+
+    private fun normalizeText(input: String): String =
+        input.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+
+    private fun normalizeStrength(input: String): String =
+        input.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), "")
+
+    private fun stripSaltSuffix(genericNorm: String): String {
+        val suffixes = listOf(
+            " sodium", " potassium", " calcium", " hydrochloride", " hcl",
+            " sulfate", " sulphate", " trihydrate", " monohydrate", " dihydrate",
+            " maleate", " fumarate", " tartrate", " succinate", " besylate",
+            " mesylate", " magnesium", " zinc", " nitrate", " phosphate",
+            " acetate", " citrate", " oxalate",
+        )
+        var cleaned = genericNorm
+        for (suffix in suffixes) {
+            if (cleaned.endsWith(suffix) && cleaned.length > suffix.length + 2) {
+                cleaned = cleaned.removeSuffix(suffix).trim()
+                break
+            }
+        }
+        return cleaned
     }
 
     private fun executeVariantQuery(
@@ -621,7 +948,7 @@ class OfflineCatalogDatabase(private val context: Context) {
         val genericId = brandRow.genericId
         val strengthNorm = brandRow.strengthNorm
 
-        // Fetch full generic clinical monograph
+        // Fetch full generic clinical monograph (including online-synced fields if present)
         var genericName = brandRow.genericName
         var therapeuticClass = ""
         var indication = ""
@@ -629,17 +956,38 @@ class OfflineCatalogDatabase(private val context: Context) {
         var precaution = ""
         var contraIndication = ""
         var sideEffect = ""
+        var interaction = ""
+        var modeOfAction = ""
         var pregnancyCategory = ""
+        var overdoseEffects = ""
+        var storageConditions = ""
+        var genericUpdatedAt = 0L
+        var genericSourceUrl = ""
 
-        db.rawQuery(
+        val genCols = tableColumns(db, "generics")
+        val hasExtendedGenCols = "overdose_effects" in genCols && "storage_conditions" in genCols &&
+            "last_online_updated_at" in genCols && "source_url" in genCols
+
+        val genSql = if (hasExtendedGenCols) {
             """
-            SELECT name, therapeutic_class, indication, dose, precaution, contra_indication, side_effect, pregnancy_category
+            SELECT name, therapeutic_class, indication, dose, precaution, contra_indication,
+                   side_effect, interaction, mode_of_action, pregnancy_category,
+                   overdose_effects, storage_conditions, last_online_updated_at, source_url
             FROM generics
             WHERE id = ?
             LIMIT 1
-            """.trimIndent(),
-            arrayOf(genericId.toString()),
-        ).use { cur ->
+            """.trimIndent()
+        } else {
+            """
+            SELECT name, therapeutic_class, indication, dose, precaution, contra_indication,
+                   side_effect, interaction, mode_of_action, pregnancy_category
+            FROM generics
+            WHERE id = ?
+            LIMIT 1
+            """.trimIndent()
+        }
+
+        db.rawQuery(genSql, arrayOf(genericId.toString())).use { cur ->
             if (cur.moveToFirst()) {
                 genericName = cur.getString(0).orEmpty()
                 therapeuticClass = cur.getString(1).orEmpty()
@@ -648,7 +996,15 @@ class OfflineCatalogDatabase(private val context: Context) {
                 precaution = cur.getString(4).orEmpty()
                 contraIndication = cur.getString(5).orEmpty()
                 sideEffect = cur.getString(6).orEmpty()
-                pregnancyCategory = cur.getString(7).orEmpty()
+                interaction = cur.getString(7).orEmpty()
+                modeOfAction = cur.getString(8).orEmpty()
+                pregnancyCategory = cur.getString(9).orEmpty()
+                if (hasExtendedGenCols) {
+                    overdoseEffects = cur.getString(10).orEmpty()
+                    storageConditions = cur.getString(11).orEmpty()
+                    genericUpdatedAt = cur.getLong(12)
+                    genericSourceUrl = cur.getString(13).orEmpty()
+                }
             }
         }
 
@@ -707,6 +1063,8 @@ class OfflineCatalogDatabase(private val context: Context) {
 
         val uses = splitUses(indication)
         val (adultDose, childDose) = splitDosage(doseText)
+        val effectiveOnlineTs = maxOf(brandRow.lastOnlineUpdatedAt, genericUpdatedAt).takeIf { it > 0L }
+        val effectiveSourceUrl = brandRow.sourceUrl.ifBlank { genericSourceUrl }.takeIf { it.isNotBlank() }
 
         val detail = MedicineDetailPayload(
             searchedBrand = brandRow.brandName,
@@ -719,15 +1077,27 @@ class OfflineCatalogDatabase(private val context: Context) {
             adultDose = adultDose,
             childDose = childDose,
             dataNote = buildString {
-                append("Offline Medicine Database (MedEx + DGDA + medicinedb MIT)")
+                if (effectiveOnlineTs != null) {
+                    append("Offline DB (Live-updated from MedEx BD)")
+                } else {
+                    append("Offline Medicine Database (MedEx + DGDA + medicinedb MIT)")
+                }
                 if (brandRow.dar.isNotBlank()) append(" • DAR: ${brandRow.dar}")
             },
             dar = brandRow.dar.takeIf { it.isNotBlank() },
             pregnancyCategory = pregnancyCategory.takeIf { it.isNotBlank() },
-            sideEffects = sideEffect.takeIf { it.isNotBlank() }?.take(420),
-            contraindications = contraIndication.ifBlank { precaution }.takeIf { it.isNotBlank() }?.take(420),
+            sideEffects = sideEffect.takeIf { it.isNotBlank() },
+            contraindications = contraIndication.takeIf { it.isNotBlank() },
             approxMrpBdt = brandRow.price.takeIf { it.isNotBlank() },
             packInfo = brandRow.packInfo.takeIf { it.isNotBlank() },
+            manufacturer = brandRow.companyName.takeIf { it.isNotBlank() },
+            interaction = interaction.takeIf { it.isNotBlank() },
+            modeOfAction = modeOfAction.takeIf { it.isNotBlank() },
+            precautions = precaution.takeIf { it.isNotBlank() },
+            overdoseEffects = overdoseEffects.takeIf { it.isNotBlank() },
+            storageConditions = storageConditions.takeIf { it.isNotBlank() },
+            lastOnlineUpdatedAt = effectiveOnlineTs,
+            liveSourceUrl = effectiveSourceUrl,
         )
 
         val now = System.currentTimeMillis()
@@ -738,17 +1108,23 @@ class OfflineCatalogDatabase(private val context: Context) {
             detail = detail,
             isBookmarked = false,
             lastAccessedAt = now,
-            updatedAt = now,
-            sourceModel = OFFLINE_CATALOG_LABEL,
-            webGrounded = false,
-            loadedFromCache = true,
+            updatedAt = effectiveOnlineTs ?: now,
+            sourceModel = if (effectiveOnlineTs != null) LIVE_SYNCED_CATALOG_LABEL else OFFLINE_CATALOG_LABEL,
+            webGrounded = effectiveOnlineTs != null,
+            loadedFromCache = effectiveOnlineTs == null,
         )
     }
 
     private fun findBrandRow(db: SQLiteDatabase, variant: VariantSuggestion): BrandRow? {
+        val brandCols = tableColumns(db, "brands")
+        val hasBrandLiveCols = "last_online_updated_at" in brandCols && "source_url" in brandCols
+        val liveSelectCols = if (hasBrandLiveCols) ", b.last_online_updated_at, b.source_url" else ", 0, ''"
         val baseSelect = """
-            SELECT b.id, b.brand_name, b.generic_id, g.name, b.strength, b.strength_norm, b.form, b.form_norm, b.dar, b.price, b.pack_info
-            FROM brands b JOIN generics g ON b.generic_id = g.id
+            SELECT b.id, b.brand_name, b.generic_id, g.name, b.strength, b.strength_norm, b.form, b.form_norm,
+                   b.dar, b.price, b.pack_info, c.name$liveSelectCols
+            FROM brands b
+            JOIN generics g ON b.generic_id = g.id
+            JOIN companies c ON b.company_id = c.id
         """.trimIndent()
         if (variant.catalogBrandId != null && variant.catalogBrandId > 0) {
             db.rawQuery(
@@ -805,6 +1181,9 @@ class OfflineCatalogDatabase(private val context: Context) {
         dar = getString(8).orEmpty(),
         price = getString(9).orEmpty(),
         packInfo = getString(10).orEmpty(),
+        companyName = if (columnCount > 11) getString(11).orEmpty() else "",
+        lastOnlineUpdatedAt = if (columnCount > 12) getLong(12) else 0L,
+        sourceUrl = if (columnCount > 13) getString(13).orEmpty() else "",
     )
 
     private fun splitUses(indication: String): List<String> {
@@ -901,6 +1280,9 @@ class OfflineCatalogDatabase(private val context: Context) {
         val dar: String,
         val price: String = "",
         val packInfo: String = "",
+        val companyName: String = "",
+        val lastOnlineUpdatedAt: Long = 0L,
+        val sourceUrl: String = "",
     )
 
     companion object {
@@ -910,5 +1292,6 @@ class OfflineCatalogDatabase(private val context: Context) {
         private const val KEY_VERSION = "catalog_db_version"
         private const val CATALOG_VERSION = 1
         const val OFFLINE_CATALOG_LABEL = "Offline DB (DGDA + MedEx)"
+        const val LIVE_SYNCED_CATALOG_LABEL = "MedEx BD Live"
     }
 }

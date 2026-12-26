@@ -373,6 +373,7 @@ fun MediDeskApp(
                                             isSending = uiState.isChatSending,
                                             error = uiState.chatError,
                                             activeModelId = uiState.settings.effectiveModelId,
+                                            activeProviderName = uiState.settings.aiProvider.displayName,
                                             showPrices = uiState.settings.showPrices,
                                             onSendMessage = { viewModel.sendChatMessage(it) },
                                             onRetryLastMessage = { viewModel.retryLastMessage() },
@@ -390,6 +391,7 @@ fun MediDeskApp(
                                         MedicineDetailView(
                                             detailState = uiState.detailState,
                                             isRefreshing = uiState.isRefreshingDetail,
+                                            isRefreshingOnline = uiState.isRefreshingDetailOnline,
                                             hasApiKey = uiState.settings.hasApiKey,
                                             showPrices = uiState.settings.showPrices,
                                             showSafetyNotes = uiState.settings.showSafetyNotes,
@@ -398,6 +400,8 @@ fun MediDeskApp(
                                             onSelectAlternative = { viewModel.openAlternativeBrand(it) },
                                             onToggleBookmark = { viewModel.toggleBookmark(it) },
                                             onRefreshFromAi = { viewModel.refreshCurrentDetail() },
+                                            onRefreshLiveOnline = { viewModel.refreshCurrentDetailOnline() },
+                                            onOpenSourceUrl = openReleasePage,
                                             onOpenSettings = { viewModel.openSettings() },
                                             modifier = Modifier
                                                 .fillMaxSize()
@@ -469,6 +473,7 @@ fun MediDeskApp(
                 SettingsDialog(
                     initialSettings = uiState.settings,
                     modelPresets = uiState.modelPresets,
+                    modelPresetsByProvider = uiState.modelPresetsByProvider,
                     catalogStats = uiState.catalogStats,
                     syncMetadata = uiState.syncMetadata,
                     cachedCount = uiState.cachedCount,
@@ -487,7 +492,7 @@ fun MediDeskApp(
                     onOpenReleasePage = openReleasePage,
                     onDismissUpdateBanner = { viewModel.dismissAppUpdateBanner() },
                     onSyncDbNow = { repo -> viewModel.syncDatabaseNow(repo) },
-                    onUpdateAiNow = { viewModel.updateAiModelsNow() },
+                    onUpdateAiNow = { provider, key -> viewModel.updateAiModelsNow(provider, key) },
                     onExportJson = {
                         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
                         exportLauncher.launch("medidesk_backup_$stamp.json")

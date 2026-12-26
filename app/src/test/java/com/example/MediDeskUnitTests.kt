@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.data.model.AiGuidedResponse
+import com.example.data.model.AiProvider
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
 import com.example.data.model.AppUpdateDownloadState
@@ -11,6 +12,7 @@ import com.example.data.model.UpdateConflictReason
 import com.example.data.model.VariantSuggestion
 import com.example.data.remote.ApkUpdateManager
 import com.example.data.remote.AppUpdaterClient
+import com.example.data.remote.MedExHtmlParser
 import com.example.data.remote.OpenRouterClient
 import com.example.data.remote.PackageArchiveSummary
 import com.example.ui.i18n.BengaliStrings
@@ -383,4 +385,138 @@ class MediDeskUnitTests {
         assertEquals("৳160/পাতা", MedicineBnLocalizer.localizePrice("৳160/strip", AppLanguage.BN))
         assertEquals("৳480/প্যাক", MedicineBnLocalizer.localizePrice("৳480/pack", AppLanguage.BN))
     }
+
+    @Test
+    fun `price formatter parses NxM multi-pack notation`() {
+        val parsed = MedicinePriceFormatter.parse(
+            rawPrice = "৳19.20/pc",
+            rawPackInfo = "(3 x 10: ৳ 576.00)",
+            dosageForm = "Tablet",
+            language = AppLanguage.EN,
+        )
+        assertNotNull(parsed)
+        assertEquals(19.20, parsed!!.unitPriceBdt!!, 0.01)
+        assertEquals(192.0, parsed.sheetPriceBdt!!, 0.01)
+        assertEquals("৳192/sheet", parsed.formatCompactSheetLabel(AppLanguage.EN))
+        assertEquals("30's pack: ৳576", parsed.formatPackSummary(AppLanguage.EN))
+    }
+
+    @Test
+    fun `medex html parser extracts live price manufacturer and full monograph for Xyflo 10`() {
+        val html = """
+            <h1 class="page-heading-1-l brand"> Xyflo <small class="h1-subtitle subtle-text">Tablet</small></h1>
+            <div title="Generic Name"><a href="https://medex.com.bd/generics/768/montelukast-sodium">Montelukast Sodium</a></div>
+            <div title="Strength">10 mg</div>
+            <div title="Manufactured by"><a href="https://medex.com.bd/companies/63/radiant">Radiant Pharmaceuticals Ltd.</a></div>
+            <div class="col-xs-12 packages-wrapper mt-6">
+              <div class="package-container mt-5 mb-5">
+                <span>Unit Price:</span><span>৳ 19.20</span>
+                <span class="pack-size-info">(3 x 10: ৳ 576.00)</span>
+                <div><span>Strip Price:</span><span>৳ 192.00</span></div>
+              </div>
+            </div>
+            <div class="margin-tb-10">DAR: 052-0112-044</div>
+            <a href="https://medex.com.bd/generics/768/montelukast-sodium/brand-names">Alternate Brands</a>
+            <div id="indications"><h3 class="ac-header">Indications</h3></div>
+            <div class="ac-body"><ul><li>Prophylaxis and chronic treatment of asthma</li><li>Relief of allergic rhinitis</li></ul></div></div>
+            <div id="mode_of_action"><h3 class="ac-header">Pharmacology</h3></div>
+            <div class="ac-body"><p>Selective leukotriene receptor antagonist.</p></div></div>
+            <div id="dosage"><h3 class="ac-header">Dosage</h3></div>
+            <div class="ac-body"><p>Adults: 10 mg once daily in the evening.<br/>Children (6-14 years): 5 mg chewable tablet daily.</p></div></div>
+            <div id="interaction"><h3 class="ac-header">Interaction</h3></div>
+            <div class="ac-body"><p>Monitor with phenobarbital or rifampin.</p></div></div>
+            <div id="contraindications"><h3 class="ac-header">Contraindications</h3></div>
+            <div class="ac-body"><p>Hypersensitivity to montelukast.</p></div></div>
+            <div id="precautions"><h3 class="ac-header">Precautions</h3></div>
+            <div class="ac-body"><p>Not for acute asthma attacks.</p></div></div>
+            <div id="side_effects"><h3 class="ac-header">Side Effects</h3></div>
+            <div class="ac-body"><p>Headache, abdominal pain.</p></div></div>
+            <div id="pregnancy_cat"><h3 class="ac-header">Pregnancy</h3></div>
+            <div class="ac-body"><p>Pregnancy Category B.</p></div></div>
+            <div id="overdose_effects"><h3 class="ac-header">Overdose</h3></div>
+            <div class="ac-body"><p>Supportive care and clinical monitoring.</p></div></div>
+            <div id="drug_classes"><h3 class="ac-header">Therapeutic Class</h3></div>
+            <div class="ac-body"><p>Leukotriene receptor antagonists</p></div></div>
+            <div id="storage_conditions"><h3 class="ac-header">Storage</h3></div>
+            <div class="ac-body"><p>Store below 30°C away from moisture.</p></div></div>
+        """.trimIndent()
+
+        val parsed = MedExHtmlParser.parseBrandDetailPage(html, "https://medex.com.bd/brands/22639/xyflo-10-mg-tablet")
+        assertNotNull(parsed)
+        assertEquals("Xyflo", parsed!!.brandName)
+        assertEquals("Tablet", parsed.dosageForm)
+        assertEquals("10 mg", parsed.strength)
+        assertEquals("Montelukast Sodium", parsed.genericName)
+        assertEquals("Radiant Pharmaceuticals Ltd.", parsed.manufacturer)
+        assertEquals("৳19.20/pc", parsed.unitPriceDisplay)
+        assertEquals("(30's pack: ৳ 576.00)", parsed.packInfo)
+        assertEquals("052-0112-044", parsed.dar)
+        assertEquals("Leukotriene receptor antagonists", parsed.therapeuticClass)
+        assertEquals(2, parsed.indications.size)
+        assertTrue(parsed.adultDose.summary.contains("10 mg"))
+        assertTrue(parsed.childDose.isAvailable)
+        assertTrue(parsed.childDose.summary.contains("5 mg"))
+        assertEquals("Selective leukotriene receptor antagonist.", parsed.modeOfAction)
+        assertEquals("Monitor with phenobarbital or rifampin.", parsed.interaction)
+        assertEquals("Hypersensitivity to montelukast.", parsed.contraindications)
+        assertEquals("Not for acute asthma attacks.", parsed.precautions)
+        assertEquals("Headache, abdominal pain.", parsed.sideEffects)
+        assertEquals("Pregnancy Category B.", parsed.pregnancyCategory)
+        assertEquals("Supportive care and clinical monitoring.", parsed.overdoseEffects)
+        assertEquals("Store below 30°C away from moisture.", parsed.storageConditions)
+    }
+
+    @Test
+    fun `medex html parser extracts alternate brands table rows`() {
+        val altHtml = """
+            <table>
+              <tr class="brand-row" data-name="Xyflo" data-href="https://medex.com.bd/brands/22639/xyflo-10-mg-tablet" data-strength="10 mg">
+                <td>Xyflo</td><td>Tablet</td><td>10 mg</td><td>Radiant Pharmaceuticals Ltd.</td>
+                <td><div class="package-container"><span>Unit Price:</span><span>৳ 19.20</span><span class="pack-size-info">(3 x 10: ৳ 576.00)</span></div></td>
+              </tr>
+              <tr class="brand-row" data-name="Monas" data-href="https://medex.com.bd/brands/1234/monas-10-mg-tablet" data-strength="10 mg">
+                <td>Monas</td><td>Tablet</td><td>10 mg</td><td>ACME Laboratories Ltd.</td>
+                <td><div class="package-container"><span>Unit Price:</span><span>৳ 16.00</span><span class="pack-size-info">(30's pack: ৳ 480.00)</span></div></td>
+              </tr>
+            </table>
+        """.trimIndent()
+        val rows = MedExHtmlParser.parseAlternateBrandsPage(altHtml)
+        assertEquals(2, rows.size)
+        assertEquals("Xyflo", rows[0].brandName)
+        assertEquals("৳19.20/pc", rows[0].unitPriceDisplay)
+        assertEquals("(30's pack: ৳ 576.00)", rows[0].packInfo)
+        assertEquals("Monas", rows[1].brandName)
+        assertEquals("ACME Laboratories Ltd.", rows[1].company)
+    }
+
+    @Test
+    fun `appSettings resolves per-provider keys models and custom overrides`() {
+        val settings = AppSettings(
+            aiProvider = AiProvider.GEMINI,
+            providerApiKeys = mapOf(
+                AiProvider.OPENROUTER to "sk-or-123",
+                AiProvider.GEMINI to "AIza-456",
+            ),
+            providerModelPresets = mapOf(
+                AiProvider.GEMINI to "gemini-2.5-pro",
+                AiProvider.CLAUDE to "claude-3-7-sonnet-latest",
+            ),
+            providerUseCustomModel = mapOf(
+                AiProvider.OPENAI to true,
+            ),
+            providerCustomModels = mapOf(
+                AiProvider.OPENAI to "o4-mini",
+            ),
+        )
+        assertTrue(settings.hasApiKey)
+        assertEquals("AIza-456", settings.activeApiKey)
+        assertEquals("gemini-2.5-pro", settings.effectiveModelId)
+        assertEquals("sk-or-123", settings.apiKeyFor(AiProvider.OPENROUTER))
+        assertEquals("", settings.apiKeyFor(AiProvider.OPENAI))
+        assertEquals("claude-3-7-sonnet-latest", settings.modelPresetFor(AiProvider.CLAUDE))
+        assertEquals("o4-mini", settings.copy(aiProvider = AiProvider.OPENAI).effectiveModelId)
+        assertTrue(AiProvider.GEMINI.supportsWebGrounding)
+        assertFalse(AiProvider.CLAUDE.supportsWebGrounding)
+    }
 }
+

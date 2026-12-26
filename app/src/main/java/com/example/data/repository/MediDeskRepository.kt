@@ -3,10 +3,12 @@ package com.example.data.repository
 import com.example.data.local.CachedMedicineEntity
 import com.example.data.local.CachedVariantQueryEntity
 import com.example.data.local.MedicineDao
+import com.example.data.local.OfflineCatalogDatabase
 import com.example.data.local.SettingsStore
 import com.example.data.local.SyncMetadata
 import com.example.data.model.AiChatMessage
 import com.example.data.model.AiGuidedResponse
+import com.example.data.model.AiProvider
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
 import com.example.data.model.BackupMedicineEntry
@@ -23,6 +25,8 @@ import com.example.data.model.VariantSuggestion
 import com.example.data.remote.ApiResult
 import com.example.data.remote.AppUpdateCheckResult
 import com.example.data.remote.AppUpdaterClient
+import com.example.data.remote.LiveFetchResult
+import com.example.data.remote.LiveMedicineCatalogClient
 import com.example.data.remote.OpenRouterClient
 import com.example.data.remote.RemoteCatalogManifest
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +39,12 @@ import java.util.Locale
 
 private const val MAX_BACKUP_JSON_CHARS = 10 * 1024 * 1024
 
+data class LiveCatalogSyncSummary(
+    val updatedGenerics: Int = 0,
+    val updatedBrands: Int = 0,
+    val failedCount: Int = 0,
+)
+
 sealed class RepoResult<out T> {
     data class Success<T>(val data: T) : RepoResult<T>()
     data class Error(val error: LookupError) : RepoResult<Nothing>()
@@ -45,6 +55,8 @@ class MediDeskRepository(
     private val settingsStore: SettingsStore,
     private val openRouterClient: OpenRouterClient = OpenRouterClient(),
     private val appUpdaterClient: AppUpdaterClient = AppUpdaterClient(),
+    private val liveCatalogClient: LiveMedicineCatalogClient = LiveMedicineCatalogClient(),
+    private val catalogDb: OfflineCatalogDatabase? = null,
 ) {
     private val moshi = openRouterClient.moshi
     private val variantAdapter = moshi.adapter(VariantSearchPayload::class.java)
@@ -53,6 +65,7 @@ class MediDeskRepository(
 
     val settingsFlow: Flow<AppSettings> = settingsStore.settingsFlow
     val modelPresetsFlow: Flow<List<ModelPreset>> = settingsStore.modelPresetsFlow
+    val modelPresetsMapFlow: Flow<Map<AiProvider, List<ModelPreset>>> = settingsStore.modelPresetsMapFlow
     val syncMetadataFlow: Flow<SyncMetadata> = settingsStore.syncMetadataFlow
     val disclaimerDismissedFlow: Flow<Boolean> = settingsStore.disclaimerDismissedFlow
 
@@ -94,12 +107,148 @@ class MediDeskRepository(
         settings: AppSettings,
     ): ApiResult<AiGuidedResponse> = openRouterClient.sendChatMessage(history, userMessage, settings)
 
-    suspend fun syncAiModels(): Result<List<ModelPreset>> {
-        val res = openRouterClient.fetchAvailableModels()
+    suspend fun syncAiModels(
+        provider: AiProvider = AiProvider.OPENROUTER,
+        apiKey: String = "",
+    ): Result<List<ModelPreset>> {
+        val res = openRouterClient.fetchAvailableModels(provider = provider, apiKey = apiKey)
         res.onSuccess { models ->
-            settingsStore.saveRemoteModels(models)
+            settingsStore.saveRemoteModels(models = models, provider = provider)
         }
         return res
+    }
+
+    suspend fun searchLiveOnlineBrands(rawQuery: String): LiveFetchResult<List<VariantSuggestion>> =
+        liveCatalogClient.searchLiveBrands(rawQuery)
+
+    suspend fun refreshLiveMedicineOnline(
+        variant: VariantSuggestion,
+        existingRecord: CachedMedicineRecord? = null,
+    ): LiveFetchResult<CachedMedicineRecord> = withContext(Dispatchers.IO) {
+        when (val live = liveCatalogClient.fetchLiveMedicineDetail(variant)) {
+            is LiveFetchResult.Failure -> live
+            is LiveFetchResult.Success -> {
+                val bundle = live.data
+                catalogDb?.applyLiveMedicineBundle(bundle)
+
+                val key = existingRecord?.cacheKey
+                    ?: listOf(
+                        bundle.detail.searchedBrand,
+                        bundle.detail.genericName,
+                        bundle.detail.strength,
+                        bundle.detail.dosageForm,
+                    ).joinToString("|") { normalizeKey(it) }.ifBlank { variant.cacheKey }
+
+                val existingDb = dao.getMedicineByKey(key)
+                    ?: dao.findMedicineByExactVariant(
+                        brandName = bundle.detail.searchedBrand.trim(),
+                        strength = bundle.detail.strength.trim(),
+                        dosageForm = bundle.detail.dosageForm.trim(),
+                    )
+                val targetKey = existingDb?.cacheKey ?: key
+                val preservedBookmark = existingRecord?.isBookmarked ?: existingDb?.isBookmarked ?: false
+                val now = bundle.detail.lastOnlineUpdatedAt ?: System.currentTimeMillis()
+
+                dao.upsertMedicine(
+                    CachedMedicineEntity(
+                        cacheKey = targetKey,
+                        brandName = bundle.detail.searchedBrand.ifBlank { variant.brandName },
+                        genericName = bundle.detail.genericName.ifBlank { variant.genericName },
+                        strength = bundle.detail.strength.ifBlank { variant.strength },
+                        dosageForm = bundle.detail.dosageForm.ifBlank { variant.dosageForm },
+                        therapeuticClass = bundle.detail.therapeuticClass,
+                        detailJson = detailAdapter.toJson(bundle.detail),
+                        isBookmarked = preservedBookmark,
+                        lastAccessedAt = now,
+                        updatedAt = now,
+                        sourceModel = OfflineCatalogDatabase.LIVE_SYNCED_CATALOG_LABEL,
+                        webGrounded = true,
+                    ),
+                )
+
+                LiveFetchResult.Success(
+                    CachedMedicineRecord(
+                        cacheKey = targetKey,
+                        detail = bundle.detail,
+                        isBookmarked = preservedBookmark,
+                        lastAccessedAt = now,
+                        updatedAt = now,
+                        sourceModel = OfflineCatalogDatabase.LIVE_SYNCED_CATALOG_LABEL,
+                        webGrounded = true,
+                        loadedFromCache = false,
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun syncLiveCatalogOnline(
+        priorityGenerics: List<String>,
+        onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> },
+    ): LiveCatalogSyncSummary = withContext(Dispatchers.IO) {
+        val db = catalogDb ?: return@withContext LiveCatalogSyncSummary()
+        val cachedGenerics = dao.getAllMedicines()
+            .asSequence()
+            .sortedByDescending { it.isBookmarked }
+            .map { it.genericName.trim() }
+            .filter { it.length >= 3 }
+            .toList()
+
+        val targetGenerics = (cachedGenerics + priorityGenerics + LiveMedicineCatalogClient.PRIORITY_COUNTER_GENERICS)
+            .map { it.trim() }
+            .filter { it.length >= 3 }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+            .take(28)
+
+        var updatedGenerics = 0
+        var updatedBrands = 0
+        var failedCount = 0
+
+        targetGenerics.forEachIndexed { idx, genericName ->
+            val pkg = liveCatalogClient.fetchLiveGenericPackage(genericName)
+            if (pkg != null) {
+                val touched = db.applyLiveGenericPackage(pkg)
+                if (touched > 0) {
+                    updatedGenerics++
+                    updatedBrands += touched
+                }
+            } else {
+                failedCount++
+            }
+            onProgress(idx + 1, targetGenerics.size)
+        }
+
+        // Refresh matching Room cache entries so saved/recent items immediately reflect live prices & full details.
+        if (updatedBrands > 0) {
+            val existingSaved = dao.getAllMedicines()
+            for (entity in existingSaved) {
+                val fresh = db.loadMedicineDetail(
+                    VariantSuggestion(
+                        brandName = entity.brandName,
+                        genericName = entity.genericName,
+                        strength = entity.strength,
+                        dosageForm = entity.dosageForm,
+                    ),
+                ) ?: continue
+                if (fresh.detail.lastOnlineUpdatedAt != null && fresh.updatedAt >= entity.updatedAt) {
+                    dao.upsertMedicine(
+                        entity.copy(
+                            therapeuticClass = fresh.detail.therapeuticClass.ifBlank { entity.therapeuticClass },
+                            detailJson = detailAdapter.toJson(fresh.detail),
+                            updatedAt = fresh.updatedAt,
+                            sourceModel = fresh.sourceModel,
+                            webGrounded = true,
+                        ),
+                    )
+                }
+            }
+        }
+
+        LiveCatalogSyncSummary(
+            updatedGenerics = updatedGenerics,
+            updatedBrands = updatedBrands,
+            failedCount = failedCount,
+        )
     }
 
     suspend fun checkAppUpdate(

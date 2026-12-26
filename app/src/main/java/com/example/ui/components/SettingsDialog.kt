@@ -82,12 +82,14 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.BuildConfig
 import com.example.data.local.CatalogStats
 import com.example.data.local.SyncMetadata
+import com.example.data.model.AiProvider
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
 import com.example.data.model.AppUpdateDownloadState
 import com.example.data.model.AppUpdateInfo
 import com.example.data.model.FontScaleMode
 import com.example.data.model.ModelPreset
+import com.example.data.model.OpenRouterPresets
 import com.example.data.model.ReleaseApkAsset
 import com.example.data.model.ThemeMode
 import com.example.ui.i18n.LocalStrings
@@ -100,6 +102,7 @@ private val GITHUB_REPO_REGEX = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 fun SettingsDialog(
     initialSettings: AppSettings,
     modelPresets: List<ModelPreset>,
+    modelPresetsByProvider: Map<AiProvider, List<ModelPreset>> = emptyMap(),
     catalogStats: CatalogStats,
     syncMetadata: SyncMetadata,
     cachedCount: Int,
@@ -118,7 +121,7 @@ fun SettingsDialog(
     onOpenReleasePage: (String) -> Unit = {},
     onDismissUpdateBanner: () -> Unit = {},
     onSyncDbNow: (String) -> Unit,
-    onUpdateAiNow: () -> Unit,
+    onUpdateAiNow: (AiProvider, String) -> Unit,
     onExportJson: () -> Unit,
     onImportJson: () -> Unit,
     onVerifyOfflineDb: () -> Unit,
@@ -127,11 +130,40 @@ fun SettingsDialog(
     val semantic = LocalMediDeskColors.current
     val strings = LocalStrings.current
 
-    var apiKey by remember { mutableStateOf(initialSettings.apiKey) }
+    var selectedProvider by remember { mutableStateOf(initialSettings.aiProvider) }
+    var providerKeys by remember {
+        mutableStateOf(
+            AiProvider.entries.associateWith { initialSettings.apiKeyFor(it) },
+        )
+    }
+    var providerPresets by remember {
+        mutableStateOf(
+            AiProvider.entries.associateWith { initialSettings.modelPresetFor(it) },
+        )
+    }
+    var providerUseCustom by remember {
+        mutableStateOf(
+            AiProvider.entries.associateWith { initialSettings.useCustomModelFor(it) },
+        )
+    }
+    var providerCustomIds by remember {
+        mutableStateOf(
+            AiProvider.entries.associateWith { initialSettings.customModelIdFor(it) },
+        )
+    }
+
+    val apiKey = providerKeys[selectedProvider].orEmpty()
+    val selectedPreset = providerPresets[selectedProvider] ?: selectedProvider.defaultModelId
+    val useCustomModel = providerUseCustom[selectedProvider] ?: false
+    val customModelId = providerCustomIds[selectedProvider].orEmpty()
+    val activeProviderPresets = modelPresetsByProvider[selectedProvider]?.takeIf { it.isNotEmpty() }
+        ?: if (selectedProvider == initialSettings.aiProvider && modelPresets.isNotEmpty()) {
+            modelPresets
+        } else {
+            OpenRouterPresets.presetsFor(selectedProvider)
+        }
+
     var showApiKey by remember { mutableStateOf(false) }
-    var selectedPreset by remember { mutableStateOf(initialSettings.selectedModelPreset) }
-    var useCustomModel by remember { mutableStateOf(initialSettings.useCustomModel) }
-    var customModelId by remember { mutableStateOf(initialSettings.customModelId) }
     var customModelError by remember { mutableStateOf<String?>(null) }
     var modelSearchQuery by remember { mutableStateOf("") }
     var modelFilterTab by remember { mutableStateOf("all") } // "all" | "recommended" | "free"
@@ -153,6 +185,7 @@ fun SettingsDialog(
     var confirmClearCache by remember { mutableStateOf(false) }
 
     val hasEnteredKey = apiKey.trim().isNotEmpty()
+    val supportsWebGrounding = selectedProvider.supportsWebGrounding
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -322,8 +355,53 @@ fun SettingsDialog(
 
                     HorizontalDivider(color = semantic.subtleDivider)
 
-                    // 2. OpenRouter AI Config (Unlocks AI Search, AI Chatbot & AI Refresh)
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // 2. Multi-Provider AI Config (OpenRouter, Gemini, OpenAI, Claude)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = strings.settingsAiProviderLabel,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            AiProvider.entries.forEachIndexed { index, provider ->
+                                val hasSavedKeyForTab = providerKeys[provider]?.trim().orEmpty().isNotEmpty()
+                                SegmentedButton(
+                                    selected = selectedProvider == provider,
+                                    onClick = {
+                                        selectedProvider = provider
+                                        showApiKey = false
+                                        modelSearchQuery = ""
+                                        if (provider != AiProvider.OPENROUTER && modelFilterTab == "free") {
+                                            modelFilterTab = "all"
+                                        }
+                                        customModelError = null
+                                    },
+                                    shape = SegmentedButtonDefaults.itemShape(
+                                        index = index,
+                                        count = AiProvider.entries.size,
+                                    ),
+                                    modifier = Modifier.testTag("settings_ai_provider_${provider.id}"),
+                                ) {
+                                    Text(
+                                        text = if (hasSavedKeyForTab) "${provider.displayName} •" else provider.displayName,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -335,15 +413,19 @@ fun SettingsDialog(
                                 modifier = Modifier.size(18.dp),
                             )
                             Text(
-                                text = strings.settingsApiKeyLabel,
-                                style = MaterialTheme.typography.titleMedium,
+                                text = "${selectedProvider.displayName} ${strings.settingsApiKeyLabel}",
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                             )
                         }
                         OutlinedTextField(
                             value = apiKey,
-                            onValueChange = { apiKey = it },
-                            placeholder = { Text("sk-or-v1-…") },
+                            onValueChange = { updatedKey ->
+                                providerKeys = providerKeys.toMutableMap().apply {
+                                    put(selectedProvider, updatedKey)
+                                }
+                            },
+                            placeholder = { Text(selectedProvider.keyPlaceholder) },
                             singleLine = true,
                             visualTransformation = if (showApiKey) {
                                 VisualTransformation.None
@@ -394,15 +476,15 @@ fun SettingsDialog(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Text(
-                                    text = "${strings.settingsModelLabel} (${modelPresets.size})",
+                                    text = "${strings.settingsModelLabel} (${activeProviderPresets.size})",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = if (hasEnteredKey) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                                 )
                             }
                             TextButton(
-                                onClick = onUpdateAiNow,
-                                enabled = hasEnteredKey && !isUpdatingAi,
+                                onClick = { onUpdateAiNow(selectedProvider, apiKey.trim()) },
+                                enabled = (hasEnteredKey || selectedProvider == AiProvider.OPENROUTER) && !isUpdatingAi,
                                 modifier = Modifier.testTag("settings_update_ai_now_button"),
                             ) {
                                 if (isUpdatingAi) {
@@ -519,18 +601,21 @@ fun SettingsDialog(
                                 .testTag("settings_model_search_input"),
                         )
 
-                        // Quick Filter Tabs: All / Recommended / Free
+                        // Quick Filter Tabs: All / Recommended / Free (OpenRouter)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            listOf(
-                                "all" to strings.settingsModelsAll,
-                                "recommended" to strings.settingsModelsRecommended,
-                                "free" to strings.settingsModelsFree,
-                            ).forEach { (tabId, tabLabel) ->
+                            val tabs = buildList {
+                                add("all" to strings.settingsModelsAll)
+                                add("recommended" to strings.settingsModelsRecommended)
+                                if (selectedProvider == AiProvider.OPENROUTER) {
+                                    add("free" to strings.settingsModelsFree)
+                                }
+                            }
+                            tabs.forEach { (tabId, tabLabel) ->
                                 val isTabSelected = modelFilterTab == tabId
                                 Surface(
                                     onClick = { modelFilterTab = tabId },
@@ -559,8 +644,8 @@ fun SettingsDialog(
                         }
 
                         val qModel = modelSearchQuery.trim().lowercase()
-                        val filteredPresets = remember(modelPresets, modelFilterTab, qModel) {
-                            modelPresets.filter { preset ->
+                        val filteredPresets = remember(activeProviderPresets, modelFilterTab, qModel) {
+                            activeProviderPresets.filter { preset ->
                                 val matchesTab = when (modelFilterTab) {
                                     "recommended" -> preset.id == "openrouter/auto" ||
                                         preset.subtitle.contains("Recommended", ignoreCase = true) ||
@@ -596,8 +681,8 @@ fun SettingsDialog(
                                     if (qModel.isNotEmpty()) {
                                         OutlinedButton(
                                             onClick = {
-                                                useCustomModel = true
-                                                customModelId = modelSearchQuery.trim()
+                                                providerUseCustom = providerUseCustom.toMutableMap().apply { put(selectedProvider, true) }
+                                                providerCustomIds = providerCustomIds.toMutableMap().apply { put(selectedProvider, modelSearchQuery.trim()) }
                                                 customModelError = null
                                             },
                                             enabled = hasEnteredKey,
@@ -624,8 +709,8 @@ fun SettingsDialog(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clickable(enabled = hasEnteredKey) {
-                                                    useCustomModel = false
-                                                    selectedPreset = preset.id
+                                                    providerUseCustom = providerUseCustom.toMutableMap().apply { put(selectedProvider, false) }
+                                                    providerPresets = providerPresets.toMutableMap().apply { put(selectedProvider, preset.id) }
                                                     customModelError = null
                                                 }
                                                 .padding(horizontal = 8.dp, vertical = 6.dp)
@@ -636,8 +721,8 @@ fun SettingsDialog(
                                                 selected = isSelected,
                                                 enabled = hasEnteredKey,
                                                 onClick = {
-                                                    useCustomModel = false
-                                                    selectedPreset = preset.id
+                                                    providerUseCustom = providerUseCustom.toMutableMap().apply { put(selectedProvider, false) }
+                                                    providerPresets = providerPresets.toMutableMap().apply { put(selectedProvider, preset.id) }
                                                     customModelError = null
                                                 },
                                             )
@@ -679,7 +764,9 @@ fun SettingsDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable(enabled = hasEnteredKey) {
-                                    useCustomModel = !useCustomModel
+                                    providerUseCustom = providerUseCustom.toMutableMap().apply {
+                                        put(selectedProvider, !useCustomModel)
+                                    }
                                     customModelError = null
                                 }
                                 .padding(vertical = 2.dp)
@@ -690,7 +777,9 @@ fun SettingsDialog(
                                 selected = useCustomModel,
                                 enabled = hasEnteredKey,
                                 onClick = {
-                                    useCustomModel = true
+                                    providerUseCustom = providerUseCustom.toMutableMap().apply {
+                                        put(selectedProvider, true)
+                                    }
                                     customModelError = null
                                 },
                             )
@@ -708,14 +797,16 @@ fun SettingsDialog(
                         if (useCustomModel) {
                             OutlinedTextField(
                                 value = customModelId,
-                                onValueChange = {
-                                    customModelId = it
+                                onValueChange = { nextId ->
+                                    providerCustomIds = providerCustomIds.toMutableMap().apply {
+                                        put(selectedProvider, nextId)
+                                    }
                                     customModelError = null
                                 },
                                 enabled = hasEnteredKey,
                                 isError = customModelError != null,
                                 supportingText = customModelError?.let { err -> { Text(err) } },
-                                placeholder = { Text("anthropic/claude-3.5-haiku") },
+                                placeholder = { Text(selectedProvider.defaultModelId) },
                                 singleLine = true,
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(
                                     fontFamily = JetBrainsMonoFamily,
@@ -727,8 +818,9 @@ fun SettingsDialog(
                             )
                         }
 
+                        val groundingEnabled = hasEnteredKey && supportsWebGrounding
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (hasEnteredKey) 0.7f else 0.4f),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (groundingEnabled) 0.7f else 0.4f),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -736,8 +828,8 @@ fun SettingsDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .toggleable(
-                                        value = webSearchEnabled,
-                                        enabled = hasEnteredKey,
+                                        value = webSearchEnabled && supportsWebGrounding,
+                                        enabled = groundingEnabled,
                                         role = Role.Switch,
                                         onValueChange = { webSearchEnabled = it },
                                     )
@@ -749,7 +841,7 @@ fun SettingsDialog(
                                 Icon(
                                     imageVector = Icons.Rounded.Public,
                                     contentDescription = null,
-                                    tint = if (hasEnteredKey) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                    tint = if (groundingEnabled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                                     modifier = Modifier.size(20.dp),
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
@@ -757,17 +849,21 @@ fun SettingsDialog(
                                         text = strings.settingsWebGrounding,
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (hasEnteredKey) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                                        color = if (groundingEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
                                     )
                                     Text(
-                                        text = strings.settingsWebGroundingDesc,
+                                        text = if (supportsWebGrounding) {
+                                            strings.settingsWebGroundingDesc
+                                        } else {
+                                            strings.settingsWebGroundingUnsupported(selectedProvider.displayName)
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (hasEnteredKey) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                        color = if (groundingEnabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                                     )
                                 }
                                 Switch(
-                                    checked = webSearchEnabled,
-                                    enabled = hasEnteredKey,
+                                    checked = webSearchEnabled && supportsWebGrounding,
+                                    enabled = groundingEnabled,
                                     onCheckedChange = null,
                                 )
                             }
@@ -1153,12 +1249,14 @@ fun SettingsDialog(
                             if (hasCustomError || hasRepoError) {
                                 return@Button
                             }
+                            val trimmedKeys = providerKeys.mapValues { it.value.trim() }
+                            val trimmedCustomIds = providerCustomIds.mapValues { it.value.trim() }
                             onSave(
                                 AppSettings(
-                                    apiKey = apiKey.trim(),
-                                    selectedModelPreset = selectedPreset,
-                                    useCustomModel = useCustomModel,
-                                    customModelId = trimmedCustomModel,
+                                    apiKey = trimmedKeys[selectedProvider].orEmpty(),
+                                    selectedModelPreset = providerPresets[selectedProvider] ?: selectedProvider.defaultModelId,
+                                    useCustomModel = providerUseCustom[selectedProvider] ?: false,
+                                    customModelId = trimmedCustomIds[selectedProvider].orEmpty(),
                                     webSearchEnabled = webSearchEnabled,
                                     themeMode = themeMode,
                                     language = language,
@@ -1170,6 +1268,11 @@ fun SettingsDialog(
                                     showSafetyNotes = showSafetyNotes,
                                     saveHistory = saveHistory,
                                     fontScale = fontScale,
+                                    aiProvider = selectedProvider,
+                                    providerApiKeys = trimmedKeys,
+                                    providerModelPresets = providerPresets,
+                                    providerUseCustomModel = providerUseCustom,
+                                    providerCustomModels = trimmedCustomIds,
                                 ),
                             )
                         },

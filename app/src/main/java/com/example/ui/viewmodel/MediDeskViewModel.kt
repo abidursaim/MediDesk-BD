@@ -13,6 +13,7 @@ import com.example.data.local.SyncMetadata
 import com.example.data.model.AiChatMessage
 import com.example.data.model.AiGuidedMedicineItem
 import com.example.data.model.AiGuidedResponse
+import com.example.data.model.AiProvider
 import com.example.data.model.AlternativeBrand
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
@@ -32,6 +33,7 @@ import com.example.data.remote.ApiResult
 import com.example.data.remote.ApkDownloadResult
 import com.example.data.remote.ApkUpdateManager
 import com.example.data.remote.AppUpdateCheckResult
+import com.example.data.remote.LiveFetchResult
 import com.example.data.repository.MediDeskRepository
 import com.example.data.repository.RepoResult
 import com.example.ui.i18n.BengaliStrings
@@ -39,6 +41,9 @@ import com.example.ui.i18n.EnglishStrings
 import com.example.ui.i18n.MediDeskStrings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -101,6 +106,7 @@ data class MediDeskUiState(
     val cachedCount: Int = 0,
     val settings: AppSettings = AppSettings(),
     val modelPresets: List<ModelPreset> = OpenRouterPresets.presets,
+    val modelPresetsByProvider: Map<AiProvider, List<ModelPreset>> = AiProvider.entries.associateWith { OpenRouterPresets.presetsFor(it) },
     val syncMetadata: SyncMetadata = SyncMetadata(),
     val appUpdateInfo: AppUpdateInfo? = null,
     val appUpdateDownloadState: AppUpdateDownloadState = AppUpdateDownloadState.Idle,
@@ -109,6 +115,7 @@ data class MediDeskUiState(
     val isUpdatingAi: Boolean = false,
     val settingsDialogVisible: Boolean = false,
     val isRefreshingDetail: Boolean = false,
+    val isRefreshingDetailOnline: Boolean = false,
     val alternativeFilter: String = "",
     val disclaimerDismissed: Boolean? = null,
     val companyBrowse: CompanyBrowseUiState = CompanyBrowseUiState(),
@@ -137,6 +144,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     private val repository = MediDeskRepository(
         dao = database.medicineDao(),
         settingsStore = settingsStore,
+        catalogDb = catalogDb,
     )
 
     private val _searchQuery = MutableStateFlow("")
@@ -158,6 +166,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     private val _isUpdatingAi = MutableStateFlow(false)
     private val _settingsDialogVisible = MutableStateFlow(false)
     private val _isRefreshingDetail = MutableStateFlow(false)
+    private val _isRefreshingDetailOnline = MutableStateFlow(false)
     private val _alternativeFilter = MutableStateFlow("")
     private val _companyBrowse = MutableStateFlow(CompanyBrowseUiState())
 
@@ -177,11 +186,12 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         initialValue = AppSettings(),
     )
 
-    private val modelPresetsState: StateFlow<List<ModelPreset>> = repository.modelPresetsFlow.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = OpenRouterPresets.presets,
-    )
+    private val modelPresetsMapState: StateFlow<Map<AiProvider, List<ModelPreset>>> =
+        repository.modelPresetsMapFlow.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = AiProvider.entries.associateWith { OpenRouterPresets.presetsFor(it) },
+        )
 
     private val syncMetadataState: StateFlow<SyncMetadata> = repository.syncMetadataFlow.stateIn(
         scope = viewModelScope,
@@ -251,12 +261,12 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
 
     private val metaSliceFlow = combine(
         settingsState,
-        modelPresetsState,
+        modelPresetsMapState,
         syncMetadataState,
         _settingsDialogVisible,
         _isRefreshingDetail,
-    ) { settings, models, syncMeta, dlg, refreshing ->
-        MetaSlice(settings, models, syncMeta, dlg, refreshing)
+    ) { settings, modelsMap, syncMeta, dlg, refreshing ->
+        MetaSlice(settings, modelsMap, syncMeta, dlg, refreshing)
     }
 
     private val uiWithExtraMeta = combine(
@@ -264,8 +274,9 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         disclaimerDismissedState,
         _companyBrowse,
         _appUpdateDownloadState,
-    ) { meta, dismissed, companyBrowse, downloadState ->
-        ExtraMetaSlice(meta, dismissed, companyBrowse, downloadState)
+        _isRefreshingDetailOnline,
+    ) { meta, dismissed, companyBrowse, downloadState, refreshingOnline ->
+        ExtraMetaSlice(meta, dismissed, companyBrowse, downloadState, refreshingOnline)
     }
 
     val uiState: StateFlow<MediDeskUiState> = combine(
@@ -276,6 +287,8 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         uiWithExtraMeta,
     ) { search, ai, update, cache, extra ->
         val meta = extra.meta
+        val activePresets = meta.modelsMap[meta.settings.aiProvider]
+            ?: OpenRouterPresets.presetsFor(meta.settings.aiProvider)
         MediDeskUiState(
             searchQuery = search.query,
             searchMode = search.mode,
@@ -293,7 +306,8 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             bookmarkedMedicines = cache.bookmarks,
             cachedCount = cache.count,
             settings = meta.settings,
-            modelPresets = meta.models,
+            modelPresets = activePresets,
+            modelPresetsByProvider = meta.modelsMap,
             syncMetadata = meta.syncMeta,
             appUpdateInfo = update.appUpdateInfo,
             appUpdateDownloadState = extra.updateDownloadState,
@@ -302,6 +316,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             isUpdatingAi = update.updatingAi,
             settingsDialogVisible = meta.settingsVisible,
             isRefreshingDetail = meta.refreshingDetail,
+            isRefreshingDetailOnline = extra.refreshingDetailOnline,
             alternativeFilter = cache.altFilter,
             disclaimerDismissed = extra.disclaimerDismissed,
             companyBrowse = extra.companyBrowse,
@@ -353,8 +368,10 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
                 syncDatabaseInternal(githubRepo = settings.githubRepo, silent = true)
             }
 
-            if (settings.autoUpdateAiModels && settings.hasApiKey && now - meta.lastAiModelUpdateAt > oneDayMs) {
-                repository.syncAiModels()
+            if (settings.autoUpdateAiModels && now - meta.lastAiModelUpdateAt > oneDayMs &&
+                (settings.aiProvider == AiProvider.OPENROUTER || settings.hasApiKey)
+            ) {
+                repository.syncAiModels(settings.aiProvider, settings.activeApiKey)
             }
         }
     }
@@ -643,6 +660,29 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
                     )
                     return@launch
                 }
+            }
+
+            // Try live online medicine index (MedEx BD) when offline catalog has no matches
+            _variantState.value = VariantSearchUiState.Loading(query)
+            when (val online = repository.searchLiveOnlineBrands(query)) {
+                is LiveFetchResult.Success -> {
+                    if (online.data.isNotEmpty()) {
+                        _variantState.value = VariantSearchUiState.Success(
+                            CachedVariantQueryResult(
+                                query = query,
+                                variants = online.data,
+                                note = "Live online results from MedEx BD",
+                                updatedAt = System.currentTimeMillis(),
+                                sourceModel = OfflineCatalogDatabase.LIVE_SYNCED_CATALOG_LABEL,
+                                webGrounded = true,
+                                loadedFromCache = false,
+                            ),
+                        )
+                        _toastEvents.tryEmit(activeStrings().toastLiveSearchFallback(online.data.size))
+                        return@launch
+                    }
+                }
+                is LiveFetchResult.Failure -> Unit
             }
 
             if (settingsState.value.hasApiKey) {
@@ -959,24 +999,37 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         detailJob = viewModelScope.launch {
             if (!forceRefresh) {
                 val roomRecord = repository.getLocalRecordByVariant(variant)
-                if (roomRecord != null) {
-                    lastSelectedCacheKey = roomRecord.cacheKey
-                    _detailState.value = DetailUiState.Success(
-                        record = roomRecord.copy(loadedFromCache = true),
-                        fromGenericSearch = fromGeneric,
-                    )
-                    return@launch
+                val catalogRecord = catalogDb.loadMedicineDetail(variant)
+
+                // Avoid stale Room cache shadowing newer live-synced catalog entries while preserving bookmark state.
+                val resolvedRecord = when {
+                    roomRecord != null && catalogRecord != null -> {
+                        val catalogIsNewer = catalogRecord.detail.lastOnlineUpdatedAt != null &&
+                            catalogRecord.updatedAt > roomRecord.updatedAt
+                        val catalogHasMoreDetail = roomRecord.detail.lastOnlineUpdatedAt == null &&
+                            catalogRecord.detail.lastOnlineUpdatedAt != null
+                        if (catalogIsNewer || catalogHasMoreDetail) {
+                            catalogRecord.copy(
+                                cacheKey = roomRecord.cacheKey,
+                                isBookmarked = roomRecord.isBookmarked,
+                            )
+                        } else {
+                            roomRecord.copy(loadedFromCache = true)
+                        }
+                    }
+                    roomRecord != null -> roomRecord.copy(loadedFromCache = true)
+                    catalogRecord != null -> catalogRecord
+                    else -> null
                 }
 
-                val catalogRecord = catalogDb.loadMedicineDetail(variant)
-                if (catalogRecord != null) {
-                    lastSelectedCacheKey = catalogRecord.cacheKey
+                if (resolvedRecord != null) {
+                    lastSelectedCacheKey = resolvedRecord.cacheKey
                     _detailState.value = DetailUiState.Success(
-                        record = catalogRecord,
+                        record = resolvedRecord,
                         fromGenericSearch = fromGeneric,
                     )
-                    if (settingsState.value.saveHistory) {
-                        repository.recordCatalogVisitIfMissing(catalogRecord)
+                    if (settingsState.value.saveHistory && roomRecord == null) {
+                        repository.recordCatalogVisitIfMissing(resolvedRecord)
                     }
                     return@launch
                 }
@@ -1082,6 +1135,48 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Refreshes the currently opened medicine directly from MedEx BD live online pages.
+     * Requires NO AI API key and persists updated prices + full monograph into the writable catalog DB & Room cache.
+     */
+    fun refreshCurrentDetailOnline() {
+        if (_isRefreshingDetailOnline.value) return
+        val current = _detailState.value
+        val existingRecord = (current as? DetailUiState.Success)?.record
+        val variant = when (current) {
+            is DetailUiState.Success -> VariantSuggestion(
+                brandName = current.record.detail.searchedBrand,
+                genericName = current.record.detail.genericName,
+                strength = current.record.detail.strength,
+                dosageForm = current.record.detail.dosageForm,
+                manufacturer = current.record.detail.manufacturer.orEmpty(),
+                dar = current.record.detail.dar,
+            )
+            is DetailUiState.Error -> current.variant
+            else -> lastSelectedVariant
+        } ?: return
+
+        detailJob?.cancel()
+        _isRefreshingDetailOnline.value = true
+        detailJob = viewModelScope.launch {
+            when (val res = repository.refreshLiveMedicineOnline(variant, existingRecord)) {
+                is LiveFetchResult.Success -> {
+                    _catalogStats.value = catalogDb.getStats()
+                    lastSelectedCacheKey = res.data.cacheKey
+                    _detailState.value = DetailUiState.Success(
+                        record = res.data,
+                        fromGenericSearch = lastOpenedFromGeneric,
+                    )
+                    _toastEvents.tryEmit(activeStrings().toastUpdatedFromOnline)
+                }
+                is LiveFetchResult.Failure -> {
+                    _toastEvents.tryEmit(activeStrings().toastOnlineRefreshFailed(res.reason))
+                }
+            }
+            _isRefreshingDetailOnline.value = false
         }
     }
 
@@ -1322,52 +1417,96 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
 
     private suspend fun syncDatabaseInternal(githubRepo: String, silent: Boolean) {
         _isSyncingDb.value = true
+        var installedRemotePackage = false
+        var installedVersion = ""
+
         val manifest = repository.checkCatalogManifest(githubRepo)
-        if (manifest == null) {
-            val stats = catalogDb.getStats()
-            _catalogStats.value = stats
-            repository.markDbChecked("v${BuildConfig.VERSION_NAME} (${stats.brandCount} brands)")
-            _isSyncingDb.value = false
-            if (!silent) {
-                _toastEvents.tryEmit(activeStrings().toastCatalogUpToDate(stats.brandCount))
+        if (manifest != null) {
+            val currentMeta = repository.getSyncMetadata()
+            if (manifest.version != currentMeta.remoteDbVersion) {
+                val tempFile = File(getApplication<Application>().cacheDir, "catalog_update_tmp.db")
+                val downloaded = repository.downloadCatalogTemp(manifest.dbUrl, tempFile)
+                val installed = if (downloaded) catalogDb.installValidatedDatabase(tempFile) else false
+                tempFile.delete()
+                if (installed) {
+                    installedRemotePackage = true
+                    installedVersion = manifest.version
+                }
             }
-            return
         }
 
-        val currentMeta = repository.getSyncMetadata()
-        if (manifest.version == currentMeta.remoteDbVersion) {
-            _isSyncingDb.value = false
-            if (!silent) {
-                _toastEvents.tryEmit(activeStrings().toastDatabaseAlreadyAtVersion(manifest.version))
-            }
-            return
+        // Pull real live prices & full clinical monographs from MedEx BD for saved/recent + priority generics.
+        val priorityGenerics = buildList {
+            ( _detailState.value as? DetailUiState.Success )?.record?.detail?.genericName
+                ?.takeIf { it.isNotBlank() }?.let(::add)
+            recentState.value.take(6).map { it.detail.genericName }.filter { it.isNotBlank() }.forEach(::add)
+            bookmarksState.value.take(6).map { it.detail.genericName }.filter { it.isNotBlank() }.forEach(::add)
         }
-
-        val tempFile = File(getApplication<Application>().cacheDir, "catalog_update_tmp.db")
-        val downloaded = repository.downloadCatalogTemp(manifest.dbUrl, tempFile)
-        val installed = if (downloaded) catalogDb.installValidatedDatabase(tempFile) else false
-        tempFile.delete()
-
-        if (installed) {
-            val stats = catalogDb.getStats()
-            _catalogStats.value = stats
-            repository.markDbChecked(manifest.version)
-            if (!silent) {
-                _toastEvents.tryEmit(activeStrings().toastDatabaseUpdated(manifest.version, stats.brandCount))
-            }
+        val liveSummary = if (!disableBackgroundNetworkSyncForTests) {
+            repository.syncLiveCatalogOnline(priorityGenerics = priorityGenerics)
         } else {
-            if (!silent) {
-                _toastEvents.tryEmit(activeStrings().toastDatabaseVerifiedSkipped(_catalogStats.value.brandCount))
+            com.example.data.repository.LiveCatalogSyncSummary()
+        }
+
+        val stats = catalogDb.getStats()
+        _catalogStats.value = stats
+
+        val dateLabel = SimpleDateFormat("dd MMM", Locale.US).format(Date())
+        val versionLabel = when {
+            installedRemotePackage && liveSummary.updatedBrands > 0 ->
+                "$installedVersion + Live $dateLabel"
+            installedRemotePackage -> installedVersion
+            liveSummary.updatedBrands > 0 ->
+                "Live $dateLabel (${stats.liveUpdatedCount} updated)"
+            else -> "v${BuildConfig.VERSION_NAME} (${stats.brandCount} brands)"
+        }
+        repository.markDbChecked(versionLabel)
+
+        // If a medicine detail is currently open and we synced live updates, reload it immediately.
+        val openDetail = _detailState.value as? DetailUiState.Success
+        if (openDetail != null && liveSummary.updatedBrands > 0) {
+            val fresh = catalogDb.loadMedicineDetail(
+                VariantSuggestion(
+                    brandName = openDetail.record.detail.searchedBrand,
+                    genericName = openDetail.record.detail.genericName,
+                    strength = openDetail.record.detail.strength,
+                    dosageForm = openDetail.record.detail.dosageForm,
+                ),
+            )
+            if (fresh != null) {
+                _detailState.value = openDetail.copy(
+                    record = fresh.copy(
+                        cacheKey = openDetail.record.cacheKey,
+                        isBookmarked = openDetail.record.isBookmarked,
+                    ),
+                )
             }
+        }
+
+        if (!silent) {
+            val msg = when {
+                liveSummary.updatedBrands > 0 ->
+                    activeStrings().toastLiveDbSynced(liveSummary.updatedBrands, liveSummary.updatedGenerics)
+                installedRemotePackage ->
+                    activeStrings().toastDatabaseUpdated(installedVersion, stats.brandCount)
+                else ->
+                    activeStrings().toastCatalogUpToDate(stats.brandCount)
+            }
+            _toastEvents.tryEmit(msg)
         }
         _isSyncingDb.value = false
     }
 
-    fun updateAiModelsNow() {
+    fun updateAiModelsNow(
+        providerOverride: AiProvider? = null,
+        apiKeyOverride: String? = null,
+    ) {
         if (_isUpdatingAi.value) return
+        val provider = providerOverride ?: settingsState.value.aiProvider
+        val key = (apiKeyOverride ?: settingsState.value.apiKeyFor(provider)).trim()
         viewModelScope.launch {
             _isUpdatingAi.value = true
-            repository.syncAiModels()
+            repository.syncAiModels(provider = provider, apiKey = key)
                 .onSuccess { list ->
                     _toastEvents.tryEmit(activeStrings().toastAiModelsUpdated(list.size))
                 }
@@ -1497,7 +1636,7 @@ private data class CacheSlice(
 
 private data class MetaSlice(
     val settings: AppSettings,
-    val models: List<ModelPreset>,
+    val modelsMap: Map<AiProvider, List<ModelPreset>>,
     val syncMeta: SyncMetadata,
     val settingsVisible: Boolean,
     val refreshingDetail: Boolean,
@@ -1508,4 +1647,5 @@ private data class ExtraMetaSlice(
     val disclaimerDismissed: Boolean?,
     val companyBrowse: CompanyBrowseUiState,
     val updateDownloadState: AppUpdateDownloadState,
+    val refreshingDetailOnline: Boolean,
 )

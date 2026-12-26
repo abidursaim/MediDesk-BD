@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
+import com.example.data.model.AiProvider
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
 import com.example.data.model.FontScaleMode
@@ -64,6 +65,23 @@ class SettingsStore(context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
 
+        val AI_PROVIDER = stringPreferencesKey("ai_provider")
+        val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
+        val OPENAI_API_KEY = stringPreferencesKey("openai_api_key")
+        val CLAUDE_API_KEY = stringPreferencesKey("claude_api_key")
+
+        val GEMINI_MODEL_PRESET = stringPreferencesKey("gemini_model_preset")
+        val OPENAI_MODEL_PRESET = stringPreferencesKey("openai_model_preset")
+        val CLAUDE_MODEL_PRESET = stringPreferencesKey("claude_model_preset")
+
+        val GEMINI_USE_CUSTOM = booleanPreferencesKey("gemini_use_custom_model")
+        val OPENAI_USE_CUSTOM = booleanPreferencesKey("openai_use_custom_model")
+        val CLAUDE_USE_CUSTOM = booleanPreferencesKey("claude_use_custom_model")
+
+        val GEMINI_CUSTOM_MODEL = stringPreferencesKey("gemini_custom_model_id")
+        val OPENAI_CUSTOM_MODEL = stringPreferencesKey("openai_custom_model_id")
+        val CLAUDE_CUSTOM_MODEL = stringPreferencesKey("claude_custom_model_id")
+
         val AUTO_CHECK_APP_UPDATES = booleanPreferencesKey("auto_check_app_updates")
         val AUTO_UPDATE_DATABASE = booleanPreferencesKey("auto_update_database")
         val AUTO_UPDATE_AI_MODELS = booleanPreferencesKey("auto_update_ai_models")
@@ -74,6 +92,10 @@ class SettingsStore(context: Context) {
         val FONT_SCALE = stringPreferencesKey("font_scale")
 
         val CACHED_MODELS_JSON = stringPreferencesKey("cached_openrouter_models_json")
+        val CACHED_GEMINI_MODELS_JSON = stringPreferencesKey("cached_gemini_models_json")
+        val CACHED_OPENAI_MODELS_JSON = stringPreferencesKey("cached_openai_models_json")
+        val CACHED_CLAUDE_MODELS_JSON = stringPreferencesKey("cached_claude_models_json")
+
         val LAST_APP_CHECK_AT = longPreferencesKey("last_app_check_at")
         val LAST_DB_CHECK_AT = longPreferencesKey("last_db_check_at")
         val LAST_AI_UPDATE_AT = longPreferencesKey("last_ai_update_at")
@@ -88,12 +110,52 @@ class SettingsStore(context: Context) {
         val language = runCatching { AppLanguage.valueOf(langStr) }.getOrDefault(AppLanguage.EN)
         val fontStr = prefs[Keys.FONT_SCALE] ?: FontScaleMode.STANDARD.name
         val fontScale = runCatching { FontScaleMode.valueOf(fontStr) }.getOrDefault(FontScaleMode.STANDARD)
+        val providerStr = prefs[Keys.AI_PROVIDER] ?: AiProvider.OPENROUTER.name
+        val aiProvider = runCatching { AiProvider.valueOf(providerStr) }.getOrDefault(AiProvider.OPENROUTER)
+
+        val openRouterKey = prefs[Keys.API_KEY].orEmpty()
+        val geminiKey = prefs[Keys.GEMINI_API_KEY].orEmpty()
+        val openAiKey = prefs[Keys.OPENAI_API_KEY].orEmpty()
+        val claudeKey = prefs[Keys.CLAUDE_API_KEY].orEmpty()
+
+        val providerKeys = mapOf(
+            AiProvider.OPENROUTER to openRouterKey,
+            AiProvider.GEMINI to geminiKey,
+            AiProvider.OPENAI to openAiKey,
+            AiProvider.CLAUDE to claudeKey,
+        )
+
+        val openRouterModel = prefs[Keys.MODEL_PRESET] ?: AiProvider.OPENROUTER.defaultModelId
+        val geminiModel = prefs[Keys.GEMINI_MODEL_PRESET] ?: AiProvider.GEMINI.defaultModelId
+        val openAiModel = prefs[Keys.OPENAI_MODEL_PRESET] ?: AiProvider.OPENAI.defaultModelId
+        val claudeModel = prefs[Keys.CLAUDE_MODEL_PRESET] ?: AiProvider.CLAUDE.defaultModelId
+
+        val providerModels = mapOf(
+            AiProvider.OPENROUTER to openRouterModel,
+            AiProvider.GEMINI to geminiModel,
+            AiProvider.OPENAI to openAiModel,
+            AiProvider.CLAUDE to claudeModel,
+        )
+
+        val providerUseCustom = mapOf(
+            AiProvider.OPENROUTER to (prefs[Keys.USE_CUSTOM_MODEL] ?: false),
+            AiProvider.GEMINI to (prefs[Keys.GEMINI_USE_CUSTOM] ?: false),
+            AiProvider.OPENAI to (prefs[Keys.OPENAI_USE_CUSTOM] ?: false),
+            AiProvider.CLAUDE to (prefs[Keys.CLAUDE_USE_CUSTOM] ?: false),
+        )
+
+        val providerCustomModels = mapOf(
+            AiProvider.OPENROUTER to prefs[Keys.CUSTOM_MODEL_ID].orEmpty(),
+            AiProvider.GEMINI to prefs[Keys.GEMINI_CUSTOM_MODEL].orEmpty(),
+            AiProvider.OPENAI to prefs[Keys.OPENAI_CUSTOM_MODEL].orEmpty(),
+            AiProvider.CLAUDE to prefs[Keys.CLAUDE_CUSTOM_MODEL].orEmpty(),
+        )
 
         AppSettings(
-            apiKey = prefs[Keys.API_KEY].orEmpty(),
-            selectedModelPreset = prefs[Keys.MODEL_PRESET] ?: OpenRouterPresets.DEFAULT_MODEL,
-            useCustomModel = prefs[Keys.USE_CUSTOM_MODEL] ?: false,
-            customModelId = prefs[Keys.CUSTOM_MODEL_ID].orEmpty(),
+            apiKey = providerKeys[aiProvider].orEmpty(),
+            selectedModelPreset = providerModels[aiProvider] ?: aiProvider.defaultModelId,
+            useCustomModel = providerUseCustom[aiProvider] ?: false,
+            customModelId = providerCustomModels[aiProvider].orEmpty(),
             webSearchEnabled = prefs[Keys.WEB_SEARCH_ENABLED] ?: false,
             themeMode = themeMode,
             language = language,
@@ -105,17 +167,36 @@ class SettingsStore(context: Context) {
             showSafetyNotes = prefs[Keys.SHOW_SAFETY_NOTES] ?: true,
             saveHistory = prefs[Keys.SAVE_HISTORY] ?: true,
             fontScale = fontScale,
+            aiProvider = aiProvider,
+            providerApiKeys = providerKeys,
+            providerModelPresets = providerModels,
+            providerUseCustomModel = providerUseCustom,
+            providerCustomModels = providerCustomModels,
         )
     }
 
+    val modelPresetsMapFlow: Flow<Map<AiProvider, List<ModelPreset>>> = dataStore.data.map { prefs ->
+        AiProvider.entries.associateWith { provider ->
+            val raw = prefs[cachedModelsKeyFor(provider)]
+            val cached = if (!raw.isNullOrBlank()) {
+                runCatching { modelListAdapter.fromJson(raw)?.models }.getOrNull()
+            } else {
+                null
+            }
+            if (cached.isNullOrEmpty()) OpenRouterPresets.presetsFor(provider) else cached
+        }
+    }
+
     val modelPresetsFlow: Flow<List<ModelPreset>> = dataStore.data.map { prefs ->
-        val raw = prefs[Keys.CACHED_MODELS_JSON]
+        val providerStr = prefs[Keys.AI_PROVIDER] ?: AiProvider.OPENROUTER.name
+        val provider = runCatching { AiProvider.valueOf(providerStr) }.getOrDefault(AiProvider.OPENROUTER)
+        val raw = prefs[cachedModelsKeyFor(provider)]
         val cached = if (!raw.isNullOrBlank()) {
             runCatching { modelListAdapter.fromJson(raw)?.models }.getOrNull()
         } else {
             null
         }
-        if (cached.isNullOrEmpty()) OpenRouterPresets.presets else cached
+        if (cached.isNullOrEmpty()) OpenRouterPresets.presetsFor(provider) else cached
     }
 
     val syncMetadataFlow: Flow<SyncMetadata> = dataStore.data.map { prefs ->
@@ -135,10 +216,32 @@ class SettingsStore(context: Context) {
 
     suspend fun updateSettings(settings: AppSettings) {
         dataStore.edit { prefs ->
-            prefs[Keys.API_KEY] = settings.apiKey.trim()
-            prefs[Keys.MODEL_PRESET] = settings.selectedModelPreset.ifBlank { OpenRouterPresets.DEFAULT_MODEL }
-            prefs[Keys.USE_CUSTOM_MODEL] = settings.useCustomModel
-            prefs[Keys.CUSTOM_MODEL_ID] = settings.customModelId.trim()
+            prefs[Keys.AI_PROVIDER] = settings.aiProvider.name
+
+            val orKey = settings.apiKeyFor(AiProvider.OPENROUTER)
+            val gemKey = settings.apiKeyFor(AiProvider.GEMINI)
+            val oaKey = settings.apiKeyFor(AiProvider.OPENAI)
+            val clKey = settings.apiKeyFor(AiProvider.CLAUDE)
+            prefs[Keys.API_KEY] = orKey
+            prefs[Keys.GEMINI_API_KEY] = gemKey
+            prefs[Keys.OPENAI_API_KEY] = oaKey
+            prefs[Keys.CLAUDE_API_KEY] = clKey
+
+            prefs[Keys.MODEL_PRESET] = settings.modelPresetFor(AiProvider.OPENROUTER)
+            prefs[Keys.GEMINI_MODEL_PRESET] = settings.modelPresetFor(AiProvider.GEMINI)
+            prefs[Keys.OPENAI_MODEL_PRESET] = settings.modelPresetFor(AiProvider.OPENAI)
+            prefs[Keys.CLAUDE_MODEL_PRESET] = settings.modelPresetFor(AiProvider.CLAUDE)
+
+            prefs[Keys.USE_CUSTOM_MODEL] = settings.useCustomModelFor(AiProvider.OPENROUTER)
+            prefs[Keys.GEMINI_USE_CUSTOM] = settings.useCustomModelFor(AiProvider.GEMINI)
+            prefs[Keys.OPENAI_USE_CUSTOM] = settings.useCustomModelFor(AiProvider.OPENAI)
+            prefs[Keys.CLAUDE_USE_CUSTOM] = settings.useCustomModelFor(AiProvider.CLAUDE)
+
+            prefs[Keys.CUSTOM_MODEL_ID] = settings.customModelIdFor(AiProvider.OPENROUTER)
+            prefs[Keys.GEMINI_CUSTOM_MODEL] = settings.customModelIdFor(AiProvider.GEMINI)
+            prefs[Keys.OPENAI_CUSTOM_MODEL] = settings.customModelIdFor(AiProvider.OPENAI)
+            prefs[Keys.CLAUDE_CUSTOM_MODEL] = settings.customModelIdFor(AiProvider.CLAUDE)
+
             prefs[Keys.WEB_SEARCH_ENABLED] = settings.webSearchEnabled
             prefs[Keys.THEME_MODE] = settings.themeMode.name
             prefs[Keys.APP_LANGUAGE] = settings.language.name
@@ -165,9 +268,13 @@ class SettingsStore(context: Context) {
         }
     }
 
-    suspend fun saveRemoteModels(models: List<ModelPreset>, checkedAt: Long = System.currentTimeMillis()) {
+    suspend fun saveRemoteModels(
+        models: List<ModelPreset>,
+        provider: AiProvider = AiProvider.OPENROUTER,
+        checkedAt: Long = System.currentTimeMillis(),
+    ) {
         dataStore.edit { prefs ->
-            prefs[Keys.CACHED_MODELS_JSON] = modelListAdapter.toJson(ModelListCache(models))
+            prefs[cachedModelsKeyFor(provider)] = modelListAdapter.toJson(ModelListCache(models))
             prefs[Keys.LAST_AI_UPDATE_AT] = checkedAt
         }
     }
@@ -187,9 +294,14 @@ class SettingsStore(context: Context) {
         }
     }
 
-    suspend fun clearApiKey() {
+    suspend fun clearApiKey(provider: AiProvider = AiProvider.OPENROUTER) {
         dataStore.edit { prefs ->
-            prefs.remove(Keys.API_KEY)
+            when (provider) {
+                AiProvider.OPENROUTER -> prefs.remove(Keys.API_KEY)
+                AiProvider.GEMINI -> prefs.remove(Keys.GEMINI_API_KEY)
+                AiProvider.OPENAI -> prefs.remove(Keys.OPENAI_API_KEY)
+                AiProvider.CLAUDE -> prefs.remove(Keys.CLAUDE_API_KEY)
+            }
         }
     }
 
@@ -197,5 +309,12 @@ class SettingsStore(context: Context) {
         dataStore.edit { prefs ->
             prefs[Keys.DISCLAIMER_DISMISSED] = true
         }
+    }
+
+    private fun cachedModelsKeyFor(provider: AiProvider) = when (provider) {
+        AiProvider.OPENROUTER -> Keys.CACHED_MODELS_JSON
+        AiProvider.GEMINI -> Keys.CACHED_GEMINI_MODELS_JSON
+        AiProvider.OPENAI -> Keys.CACHED_OPENAI_MODELS_JSON
+        AiProvider.CLAUDE -> Keys.CACHED_CLAUDE_MODELS_JSON
     }
 }

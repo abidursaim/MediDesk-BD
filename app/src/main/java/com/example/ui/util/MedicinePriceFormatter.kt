@@ -89,8 +89,16 @@ object MedicinePriceFormatter {
         """(\d+)\s*'?\s*s?\s*pack\s*:\s*৳?\s*(\d+(?:,\d{3})*(?:\.\d+)?)""",
         RegexOption.IGNORE_CASE,
     )
+    private val multiPackWithPriceRegex = Regex(
+        """(\d+)\s*[x×]\s*(\d+)\s*(?:'s\s*pack)?\s*:\s*৳?\s*(\d+(?:,\d{3})*(?:\.\d+)?)""",
+        RegexOption.IGNORE_CASE,
+    )
     private val packCountOnlyRegex = Regex(
         """(\d+)\s*'?\s*s?\s*pack""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val multiPackCountOnlyRegex = Regex(
+        """(\d+)\s*[x×]\s*(\d+)""",
         RegexOption.IGNORE_CASE,
     )
     private val unitPriceInfoRegex = Regex(
@@ -138,14 +146,27 @@ object MedicinePriceFormatter {
             ""
         }
 
-        // Parse pack_info if present
+        // Parse pack_info if present (supports both "30's pack: ৳ 480.00" and MedEx "3 x 10: ৳ 576.00")
         val packPriceMatch = packWithPriceRegex.find(packStr)
+        val multiPackPriceMatch = if (packPriceMatch == null) multiPackWithPriceRegex.find(packStr) else null
         val packCountOnlyMatch = packCountOnlyRegex.find(packStr)
+        val multiPackCountMatch = if (packCountOnlyMatch == null) multiPackCountOnlyRegex.find(packStr) else null
         val unitInfoMatch = unitPriceInfoRegex.find(packStr)
 
         val packCountFromInfo = packPriceMatch?.groupValues?.get(1)?.toIntOrNull()
+            ?: multiPackPriceMatch?.let { m ->
+                val a = m.groupValues[1].toIntOrNull()
+                val b = m.groupValues[2].toIntOrNull()
+                if (a != null && b != null) a * b else null
+            }
             ?: packCountOnlyMatch?.groupValues?.get(1)?.toIntOrNull()
-        val packTotalFromInfo = packPriceMatch?.groupValues?.get(2)
+            ?: multiPackCountMatch?.let { m ->
+                val a = m.groupValues[1].toIntOrNull()
+                val b = m.groupValues[2].toIntOrNull()
+                if (a != null && b != null) a * b else null
+            }
+        val packTotalFromInfo = (packPriceMatch?.groupValues?.get(2)
+            ?: multiPackPriceMatch?.groupValues?.get(3))
             ?.let(::parseDoubleClean)
             ?.takeIf { it > 0.0 && it <= MAX_TRUSTED_PACK_PRICE }
         val unitPriceFromInfo = unitInfoMatch?.groupValues?.get(1)

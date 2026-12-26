@@ -33,10 +33,12 @@ import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.OfflinePin
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -80,6 +82,9 @@ import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalMediDeskColors
 import com.example.ui.util.MedicinePriceFormatter
 import com.example.ui.viewmodel.DetailUiState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private const val INITIAL_ALT_BATCH = 10
 private const val ALT_PAGE_STEP = 15
@@ -89,6 +94,7 @@ private const val ALT_PAGE_STEP = 15
 fun MedicineDetailView(
     detailState: DetailUiState,
     isRefreshing: Boolean,
+    isRefreshingOnline: Boolean = false,
     hasApiKey: Boolean,
     showPrices: Boolean,
     showSafetyNotes: Boolean,
@@ -97,6 +103,8 @@ fun MedicineDetailView(
     onSelectAlternative: (AlternativeBrand) -> Unit,
     onToggleBookmark: (CachedMedicineRecord) -> Unit,
     onRefreshFromAi: () -> Unit,
+    onRefreshLiveOnline: () -> Unit = {},
+    onOpenSourceUrl: (String) -> Unit = {},
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -144,7 +152,10 @@ fun MedicineDetailView(
             val isGenericOnlyMode = detailState.fromGenericSearch
             val detail = record.detail
             val semantic = LocalMediDeskColors.current
-            val isOfflineCatalog = record.sourceModel == OfflineCatalogDatabase.OFFLINE_CATALOG_LABEL
+            val isLiveOnline = detail.lastOnlineUpdatedAt != null ||
+                record.sourceModel == OfflineCatalogDatabase.LIVE_SYNCED_CATALOG_LABEL
+            val isOfflineCatalog = !isLiveOnline &&
+                record.sourceModel == OfflineCatalogDatabase.OFFLINE_CATALOG_LABEL
 
             val localizedForm = remember(detail.dosageForm, strings.language) {
                 MedicineBnLocalizer.localizeDosageForm(detail.dosageForm, strings.language)
@@ -239,13 +250,19 @@ fun MedicineDetailView(
                                 ) {
                                     StatusPill(
                                         label = when {
+                                            isLiveOnline -> strings.badgeLiveOnline
                                             isOfflineCatalog -> strings.badgeOfflineIndex
                                             record.loadedFromCache -> strings.badgeCachedLocally
                                             else -> strings.badgeLiveAi
                                         },
-                                        containerColor = Color.White.copy(alpha = 0.18f),
+                                        containerColor = if (isLiveOnline) {
+                                            Color.White.copy(alpha = 0.24f)
+                                        } else {
+                                            Color.White.copy(alpha = 0.18f)
+                                        },
                                         contentColor = Color.White,
                                         icon = when {
+                                            isLiveOnline -> Icons.Rounded.Public
                                             isOfflineCatalog -> Icons.Rounded.OfflinePin
                                             record.loadedFromCache -> Icons.Rounded.CloudDone
                                             else -> Icons.Rounded.AutoAwesome
@@ -258,7 +275,7 @@ fun MedicineDetailView(
                                             contentColor = Color.White,
                                         )
                                     }
-                                    if (record.webGrounded) {
+                                    if (record.webGrounded && !isLiveOnline) {
                                         StatusPill(
                                             label = strings.badgeWebVerified,
                                             containerColor = Color.White.copy(alpha = 0.16f),
@@ -269,6 +286,26 @@ fun MedicineDetailView(
                                 }
 
                                 Row(verticalAlignment = Alignment.CenterVertically) {
+                                    // Always-enabled real online sync (fetches latest price & full details directly, no AI key needed)
+                                    IconButton(
+                                        onClick = onRefreshLiveOnline,
+                                        enabled = !isRefreshingOnline,
+                                        modifier = Modifier.testTag("refresh_live_online_button"),
+                                    ) {
+                                        if (isRefreshingOnline) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = Color.White,
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Sync,
+                                                contentDescription = strings.actionRefreshOnline,
+                                                tint = Color.White,
+                                            )
+                                        }
+                                    }
                                     // AI Refresh stays visible even before API key is added, disabled until configured
                                     IconButton(
                                         onClick = onRefreshFromAi,
@@ -359,14 +396,23 @@ fun MedicineDetailView(
                                         modifier = Modifier.testTag("detail_hero_generic_sub"),
                                     )
                                 }
-                                val subLine = listOf(localizedForm, localizedClass)
-                                    .filter { it.isNotBlank() }
-                                    .joinToString(" · ")
+                                val subLine = listOfNotNull(
+                                    localizedForm.takeIf { it.isNotBlank() },
+                                    localizedClass.takeIf { it.isNotBlank() },
+                                ).joinToString(" · ")
                                 if (subLine.isNotBlank()) {
                                     Text(
                                         text = subLine,
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = Color.White.copy(alpha = 0.84f),
+                                    )
+                                }
+                                if (!detail.manufacturer.isNullOrBlank()) {
+                                    Text(
+                                        text = "${strings.manufacturerLabel}: ${detail.manufacturer}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.82f),
+                                        modifier = Modifier.testTag("detail_hero_manufacturer"),
                                     )
                                 }
                                 if (showPrices) {
@@ -874,7 +920,35 @@ fun MedicineDetailView(
                         }
                     }
 
-                    if (showSafetyNotes && (!detail.pregnancyCategory.isNullOrBlank() || !detail.sideEffects.isNullOrBlank() || !detail.contraindications.isNullOrBlank())) {
+                    if (!detail.modeOfAction.isNullOrBlank()) {
+                        item(key = "mode_of_action") {
+                            ClinicalInfoSectionCard(
+                                title = strings.modeOfActionTitle,
+                                body = detail.modeOfAction,
+                                testTag = "detail_mode_of_action_card",
+                            )
+                        }
+                    }
+
+                    if (!detail.interaction.isNullOrBlank()) {
+                        item(key = "drug_interactions") {
+                            ClinicalInfoSectionCard(
+                                title = strings.interactionsTitle,
+                                body = detail.interaction,
+                                testTag = "detail_interactions_card",
+                            )
+                        }
+                    }
+
+                    if (showSafetyNotes && (
+                            !detail.pregnancyCategory.isNullOrBlank() ||
+                                !detail.precautions.isNullOrBlank() ||
+                                !detail.contraindications.isNullOrBlank() ||
+                                !detail.sideEffects.isNullOrBlank() ||
+                                !detail.overdoseEffects.isNullOrBlank() ||
+                                !detail.storageConditions.isNullOrBlank()
+                            )
+                    ) {
                         item(key = "safety_notes") {
                             Surface(
                                 color = MaterialTheme.colorScheme.surface,
@@ -882,7 +956,8 @@ fun MedicineDetailView(
                                 border = BorderStroke(1.dp, semantic.cardBorder),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 6.dp),
+                                    .padding(top = 6.dp)
+                                    .testTag("detail_safety_notes_card"),
                             ) {
                                 Column(
                                     modifier = Modifier.padding(18.dp),
@@ -896,24 +971,39 @@ fun MedicineDetailView(
                                         modifier = Modifier.semantics { heading() },
                                     )
                                     if (!detail.pregnancyCategory.isNullOrBlank()) {
-                                        Text(
-                                            text = "${strings.safetyPregnancyLabel}: ${detail.pregnancyCategory}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        LabeledMonographText(
+                                            label = strings.safetyPregnancyLabel,
+                                            content = detail.pregnancyCategory,
+                                        )
+                                    }
+                                    if (!detail.precautions.isNullOrBlank()) {
+                                        LabeledMonographText(
+                                            label = strings.precautionsTitle,
+                                            content = detail.precautions,
                                         )
                                     }
                                     if (!detail.contraindications.isNullOrBlank()) {
-                                        Text(
-                                            text = "${strings.safetyContraindicationsLabel}: ${detail.contraindications}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        LabeledMonographText(
+                                            label = strings.safetyContraindicationsLabel,
+                                            content = detail.contraindications,
                                         )
                                     }
                                     if (!detail.sideEffects.isNullOrBlank()) {
-                                        Text(
-                                            text = "${strings.safetySideEffectsLabel}: ${detail.sideEffects}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        LabeledMonographText(
+                                            label = strings.safetySideEffectsLabel,
+                                            content = detail.sideEffects,
+                                        )
+                                    }
+                                    if (!detail.overdoseEffects.isNullOrBlank()) {
+                                        LabeledMonographText(
+                                            label = strings.overdoseTitle,
+                                            content = detail.overdoseEffects,
+                                        )
+                                    }
+                                    if (!detail.storageConditions.isNullOrBlank()) {
+                                        LabeledMonographText(
+                                            label = strings.storageTitle,
+                                            content = detail.storageConditions,
                                         )
                                     }
                                 }
@@ -922,14 +1012,53 @@ fun MedicineDetailView(
                     }
                 }
 
-                if (record.sourceModel.isNotBlank()) {
+                if (record.sourceModel.isNotBlank() || detail.lastOnlineUpdatedAt != null || !detail.liveSourceUrl.isNullOrBlank()) {
                     item(key = "source_model") {
-                        Text(
-                            text = "${strings.modelLabelPrefix}${record.sourceModel}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (record.sourceModel.isNotBlank()) {
+                                Text(
+                                    text = "${strings.modelLabelPrefix}${record.sourceModel}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (detail.lastOnlineUpdatedAt != null) {
+                                val formattedDate = remember(detail.lastOnlineUpdatedAt) {
+                                    SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.US)
+                                        .format(Date(detail.lastOnlineUpdatedAt))
+                                }
+                                Text(
+                                    text = "${strings.lastUpdatedOnlineLabel} $formattedDate",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.testTag("detail_last_updated_online"),
+                                )
+                            }
+                            val sourceUrl = detail.liveSourceUrl
+                            if (!sourceUrl.isNullOrBlank() && sourceUrl.startsWith("https://")) {
+                                TextButton(
+                                    onClick = { onOpenSourceUrl(sourceUrl) },
+                                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("detail_open_source_url_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = strings.sourceViewOnline,
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1030,5 +1159,61 @@ private fun DosageCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ClinicalInfoSectionCard(
+    title: String,
+    body: String,
+    testTag: String,
+) {
+    val semantic = LocalMediDeskColors.current
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, semantic.cardBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+            .testTag(testTag),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LabeledMonographText(
+    label: String,
+    content: String,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = content,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

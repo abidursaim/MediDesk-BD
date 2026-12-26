@@ -2,6 +2,7 @@ package com.example.data.remote
 
 import com.example.data.model.AiChatMessage
 import com.example.data.model.AiGuidedResponse
+import com.example.data.model.AiProvider
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
 import com.example.data.model.LookupError
@@ -369,10 +370,22 @@ class OpenRouterClient(
     }
 
     /**
-     * Queries OpenRouter's public models endpoint to update available AI model presets.
-     * Preserves curated clinical picks at the top followed by the full searchable OpenRouter catalog.
+     * Queries the active AI provider's models endpoint to refresh available presets.
+     * Preserves curated clinical picks at the top followed by live models from the provider.
      */
-    suspend fun fetchAvailableModels(): Result<List<ModelPreset>> = withContext(Dispatchers.IO) {
+    suspend fun fetchAvailableModels(
+        provider: AiProvider = AiProvider.OPENROUTER,
+        apiKey: String = "",
+    ): Result<List<ModelPreset>> = withContext(Dispatchers.IO) {
+        when (provider) {
+            AiProvider.OPENROUTER -> fetchOpenRouterModels()
+            AiProvider.GEMINI -> fetchGeminiModels(apiKey.trim())
+            AiProvider.OPENAI -> fetchOpenAiModels(apiKey.trim())
+            AiProvider.CLAUDE -> fetchClaudeModels(apiKey.trim())
+        }
+    }
+
+    private fun fetchOpenRouterModels(): Result<List<ModelPreset>> {
         val request = Request.Builder()
             .url(OPENROUTER_MODELS_ENDPOINT)
             .addHeader("HTTP-Referer", "https://medidesk.app")
@@ -380,7 +393,7 @@ class OpenRouterClient(
             .get()
             .build()
 
-        runCatching {
+        return runCatching {
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     throw IOException("OpenRouter models API returned HTTP ${response.code}")
@@ -428,13 +441,7 @@ class OpenRouterClient(
                 curated.forEach { (id, desc) ->
                     if (id == OpenRouterPresets.DEFAULT_MODEL || availableMap.containsKey(id)) {
                         seenIds.add(id)
-                        result.add(
-                            ModelPreset(
-                                id = id,
-                                label = id,
-                                subtitle = desc,
-                            ),
-                        )
+                        result.add(ModelPreset(id = id, label = id, subtitle = desc))
                     }
                 }
 
@@ -472,51 +479,218 @@ class OpenRouterClient(
         }
     }
 
+    private fun fetchGeminiModels(apiKey: String): Result<List<ModelPreset>> {
+        if (apiKey.isBlank()) return Result.success(OpenRouterPresets.geminiPresets)
+        val request = Request.Builder()
+            .url(GEMINI_MODELS_ENDPOINT)
+            .addHeader("x-goog-api-key", apiKey)
+            .get()
+            .build()
+
+        return runCatching {
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException("Gemini models API returned HTTP ${response.code}: ${extractProviderError(response.body?.string().orEmpty())}")
+                }
+                val root = JSONObject(response.body?.string().orEmpty())
+                val arr = root.optJSONArray("models") ?: JSONArray()
+                val curatedOrder = OpenRouterPresets.geminiPresets.associateBy { it.id }
+                val live = LinkedHashMap<String, ModelPreset>()
+
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val methods = obj.optJSONArray("supportedGenerationMethods")
+                    val supportsGenerate = if (methods != null) {
+                        (0 until methods.length()).any { methods.optString(it) == "generateContent" }
+                    } else {
+                        false
+                    }
+                    if (!supportsGenerate) continue
+                    val rawName = obj.optString("name").trim()
+                    val id = rawName.removePrefix("models/")
+                    if (id.isBlank() || id.contains("embedding", true) || id.contains("imagen", true) || id.contains("veo", true) || id.contains("tts", true)) {
+                        continue
+                    }
+                    val displayName = obj.optString("displayName").trim().ifBlank { id }
+                    val tokenLimit = obj.optInt("inputTokenLimit", 0)
+                    val ctxLabel = when {
+                        tokenLimit >= 1_000_000 -> "${tokenLimit / 1_000_000}M ctx"
+                        tokenLimit >= 1_000 -> "${tokenLimit / 1_000}k ctx"
+                        else -> ""
+                    }
+                    val curated = curatedOrder[id]
+                    live[id] = curated ?: ModelPreset(
+                        id = id,
+                        label = id,
+                        subtitle = listOf(displayName, ctxLabel).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "Google Gemini model" },
+                    )
+                }
+
+                val ordered = ArrayList<ModelPreset>(live.size + 4)
+                OpenRouterPresets.geminiPresets.forEach { preset ->
+                    live.remove(preset.id)?.let { ordered.add(it) }
+                }
+                ordered.addAll(live.values.sortedByDescending { it.id })
+                if (ordered.isEmpty()) OpenRouterPresets.geminiPresets else ordered
+            }
+        }
+    }
+
+    private fun fetchOpenAiModels(apiKey: String): Result<List<ModelPreset>> {
+        if (apiKey.isBlank()) return Result.success(OpenRouterPresets.openAiPresets)
+        val request = Request.Builder()
+            .url(OPENAI_MODELS_ENDPOINT)
+            .addHeader("Authorization", "Bearer $apiKey")
+            .get()
+            .build()
+
+        return runCatching {
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException("OpenAI models API returned HTTP ${response.code}: ${extractProviderError(response.body?.string().orEmpty())}")
+                }
+                val root = JSONObject(response.body?.string().orEmpty())
+                val arr = root.optJSONArray("data") ?: JSONArray()
+                val curatedOrder = OpenRouterPresets.openAiPresets.associateBy { it.id }
+                val live = LinkedHashMap<String, ModelPreset>()
+
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    if (id.isBlank()) continue
+                    val isChatCandidate = id.startsWith("gpt-", true) ||
+                        id.startsWith("o1", true) ||
+                        id.startsWith("o3", true) ||
+                        id.startsWith("o4", true) ||
+                        id.startsWith("chatgpt-", true)
+                    val isNonChat = id.contains("audio", true) ||
+                        id.contains("realtime", true) ||
+                        id.contains("transcribe", true) ||
+                        id.contains("tts", true) ||
+                        id.contains("image", true) ||
+                        id.contains("embedding", true) ||
+                        id.contains("search-preview", true)
+                    if (!isChatCandidate || isNonChat) continue
+                    live[id] = curatedOrder[id] ?: ModelPreset(
+                        id = id,
+                        label = id,
+                        subtitle = if (isOpenAiReasoningModel(id)) "OpenAI reasoning model" else "OpenAI chat model",
+                    )
+                }
+
+                val ordered = ArrayList<ModelPreset>(live.size + 4)
+                OpenRouterPresets.openAiPresets.forEach { preset ->
+                    live.remove(preset.id)?.let { ordered.add(it) }
+                }
+                ordered.addAll(live.values.sortedBy { it.id.lowercase() })
+                if (ordered.isEmpty()) OpenRouterPresets.openAiPresets else ordered
+            }
+        }
+    }
+
+    private fun fetchClaudeModels(apiKey: String): Result<List<ModelPreset>> {
+        if (apiKey.isBlank()) return Result.success(OpenRouterPresets.claudePresets)
+        val request = Request.Builder()
+            .url(CLAUDE_MODELS_ENDPOINT)
+            .addHeader("x-api-key", apiKey)
+            .addHeader("anthropic-version", ANTHROPIC_VERSION)
+            .get()
+            .build()
+
+        return runCatching {
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException("Claude models API returned HTTP ${response.code}: ${extractProviderError(response.body?.string().orEmpty())}")
+                }
+                val root = JSONObject(response.body?.string().orEmpty())
+                val arr = root.optJSONArray("data") ?: JSONArray()
+                val curatedOrder = OpenRouterPresets.claudePresets.associateBy { it.id }
+                val live = LinkedHashMap<String, ModelPreset>()
+
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    if (id.isBlank()) continue
+                    val displayName = obj.optString("display_name").trim().ifBlank { "Anthropic Claude model" }
+                    live[id] = curatedOrder[id] ?: ModelPreset(
+                        id = id,
+                        label = id,
+                        subtitle = displayName,
+                    )
+                }
+
+                val ordered = ArrayList<ModelPreset>(live.size + 4)
+                OpenRouterPresets.claudePresets.forEach { preset ->
+                    live.remove(preset.id)?.let { ordered.add(it) }
+                }
+                ordered.addAll(live.values.sortedByDescending { it.id })
+                if (ordered.isEmpty()) OpenRouterPresets.claudePresets else ordered
+            }
+        }
+    }
+
     private suspend fun executeChatCompletion(
         messages: List<Pair<String, String>>,
         settings: AppSettings,
     ): ApiResult<String> = withContext(Dispatchers.IO) {
-        val apiKey = settings.apiKey.trim()
+        val provider = settings.aiProvider
+        val apiKey = settings.activeApiKey
         if (apiKey.isEmpty()) {
             return@withContext ApiResult.Failure(LookupError.MissingApiKey)
         }
 
-        val modelId = settings.effectiveModelId
-        val msgArray = JSONArray().apply {
-            messages.forEach { (role, content) ->
-                put(
-                    JSONObject()
-                        .put("role", role)
-                        .put("content", content),
-                )
+        val modelId = settings.effectiveModelId.trim().ifBlank { provider.defaultModelId }
+        val useWebGrounding = settings.webSearchEnabled && provider.supportsWebGrounding
+
+        val request = when (provider) {
+            AiProvider.OPENROUTER -> {
+                val payload = buildOpenRouterRequestBody(messages, modelId, useWebGrounding)
+                Request.Builder()
+                    .url(OPENROUTER_ENDPOINT)
+                    .addHeader("Authorization", "Bearer $apiKey")
+                    .addHeader("Content-Type", "application/json")
+                    .addHeader("HTTP-Referer", "https://medidesk.app")
+                    .addHeader("X-Title", "MediDesk")
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+            }
+            AiProvider.GEMINI -> {
+                val payload = buildGeminiRequestBody(messages, useWebGrounding)
+                val cleanModel = modelId.removePrefix("models/").ifBlank { AiProvider.GEMINI.defaultModelId }
+                val encodedModel = java.net.URLEncoder.encode(cleanModel, Charsets.UTF_8.name())
+                Request.Builder()
+                    .url("$GEMINI_BASE_URL/models/$encodedModel:generateContent")
+                    .addHeader("x-goog-api-key", apiKey)
+                    .addHeader("Content-Type", "application/json")
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+            }
+            AiProvider.OPENAI -> {
+                val payload = buildOpenAiRequestBody(messages, modelId)
+                Request.Builder()
+                    .url(OPENAI_ENDPOINT)
+                    .addHeader("Authorization", "Bearer $apiKey")
+                    .addHeader("Content-Type", "application/json")
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+            }
+            AiProvider.CLAUDE -> {
+                val payload = buildClaudeRequestBody(messages, modelId)
+                Request.Builder()
+                    .url(CLAUDE_ENDPOINT)
+                    .addHeader("x-api-key", apiKey)
+                    .addHeader("anthropic-version", ANTHROPIC_VERSION)
+                    .addHeader("Content-Type", "application/json")
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
             }
         }
-
-        val payload = JSONObject().apply {
-            put("model", modelId)
-            put("temperature", 0.15)
-            put("response_format", JSONObject().put("type", "json_object"))
-            if (settings.webSearchEnabled) {
-                put("plugins", JSONArray().put(JSONObject().put("id", "web")))
-            }
-            put("messages", msgArray)
-        }
-
-        val requestBody = payload.toString().toRequestBody(JSON_MEDIA_TYPE)
-        val request = Request.Builder()
-            .url(OPENROUTER_ENDPOINT)
-            .addHeader("Authorization", "Bearer $apiKey")
-            .addHeader("Content-Type", "application/json")
-            .addHeader("HTTP-Referer", "https://medidesk.app")
-            .addHeader("X-Title", "MediDesk")
-            .post(requestBody)
-            .build()
 
         try {
             httpClient.newCall(request).execute().use { response ->
                 val bodyString = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    val errorMsg = extractOpenRouterError(bodyString)
+                    val errorMsg = extractProviderError(bodyString)
                     val mapped = when (response.code) {
                         401, 403 -> LookupError.Unauthorized(errorMsg)
                         402 -> LookupError.OutOfCredits(errorMsg)
@@ -526,19 +700,19 @@ class OpenRouterClient(
                     return@withContext ApiResult.Failure(mapped)
                 }
 
-                val root = JSONObject(bodyString)
-                val returnedModel = root.optString("model").ifBlank { modelId }
-                val choices = root.optJSONArray("choices")
-                val firstChoice = choices?.optJSONObject(0)
-                val message = firstChoice?.optJSONObject("message")
-                val content = message?.optString("content").orEmpty()
+                val (content, returnedModel) = when (provider) {
+                    AiProvider.OPENROUTER, AiProvider.OPENAI -> extractOpenAiStyleText(bodyString, modelId)
+                    AiProvider.GEMINI -> extractGeminiText(bodyString, modelId)
+                    AiProvider.CLAUDE -> extractClaudeText(bodyString, modelId)
+                }
 
                 if (content.isBlank()) {
                     return@withContext ApiResult.Failure(
-                        LookupError.Parse("OpenRouter returned an empty message body."),
+                        LookupError.Parse("${provider.displayName} returned an empty message body."),
                     )
                 }
-                ApiResult.Success(content, returnedModel, settings.webSearchEnabled)
+                val modelLabel = "${provider.displayName} • $returnedModel"
+                ApiResult.Success(content, modelLabel, useWebGrounding)
             }
         } catch (e: IOException) {
             ApiResult.Failure(LookupError.Network(e.message.orEmpty()))
@@ -547,11 +721,177 @@ class OpenRouterClient(
         }
     }
 
-    private fun extractOpenRouterError(body: String): String {
+    internal fun buildOpenRouterRequestBody(
+        messages: List<Pair<String, String>>,
+        modelId: String,
+        webSearchEnabled: Boolean,
+    ): JSONObject {
+        val msgArray = JSONArray().apply {
+            messages.forEach { (role, content) ->
+                put(JSONObject().put("role", role).put("content", content))
+            }
+        }
+        return JSONObject().apply {
+            put("model", modelId)
+            put("temperature", 0.15)
+            put("response_format", JSONObject().put("type", "json_object"))
+            if (webSearchEnabled) {
+                put("plugins", JSONArray().put(JSONObject().put("id", "web")))
+            }
+            put("messages", msgArray)
+        }
+    }
+
+    internal fun buildGeminiRequestBody(
+        messages: List<Pair<String, String>>,
+        webSearchEnabled: Boolean,
+    ): JSONObject {
+        val systemTexts = messages.filter { it.first == "system" }.map { it.second }.filter { it.isNotBlank() }
+        val nonSystem = messages.filter { it.first != "system" }
+        val contents = JSONArray().apply {
+            nonSystem.forEach { (role, content) ->
+                val geminiRole = if (role == "assistant") "model" else "user"
+                put(
+                    JSONObject()
+                        .put("role", geminiRole)
+                        .put("parts", JSONArray().put(JSONObject().put("text", content))),
+                )
+            }
+        }
+        return JSONObject().apply {
+            if (systemTexts.isNotEmpty()) {
+                put(
+                    "system_instruction",
+                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemTexts.joinToString("\n\n")))),
+                )
+            }
+            put("contents", contents)
+            val genConfig = JSONObject().apply {
+                put("temperature", 0.15)
+                // Omit responseMimeType when Google Search grounding is enabled to avoid HTTP 400 on some Gemini endpoints.
+                if (!webSearchEnabled) {
+                    put("responseMimeType", "application/json")
+                }
+            }
+            put("generationConfig", genConfig)
+            if (webSearchEnabled) {
+                put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+            }
+        }
+    }
+
+    internal fun buildOpenAiRequestBody(
+        messages: List<Pair<String, String>>,
+        modelId: String,
+    ): JSONObject {
+        val msgArray = JSONArray().apply {
+            messages.forEach { (role, content) ->
+                put(JSONObject().put("role", role).put("content", content))
+            }
+        }
+        return JSONObject().apply {
+            put("model", modelId)
+            if (!isOpenAiReasoningModel(modelId)) {
+                put("temperature", 0.15)
+            }
+            put("response_format", JSONObject().put("type", "json_object"))
+            put("messages", msgArray)
+        }
+    }
+
+    internal fun buildClaudeRequestBody(
+        messages: List<Pair<String, String>>,
+        modelId: String,
+    ): JSONObject {
+        val systemTexts = messages.filter { it.first == "system" }.map { it.second }.filter { it.isNotBlank() }
+        // Anthropic requires strictly alternating user/assistant messages starting with user.
+        val normalized = ArrayList<Pair<String, String>>()
+        messages.filter { it.first != "system" }.forEach { (role, text) ->
+            val mappedRole = if (role == "assistant") "assistant" else "user"
+            if (normalized.isEmpty() && mappedRole == "assistant") {
+                return@forEach
+            }
+            if (normalized.isNotEmpty() && normalized.last().first == mappedRole) {
+                val prev = normalized.removeAt(normalized.lastIndex)
+                normalized.add(mappedRole to "${prev.second}\n\n$text")
+            } else {
+                normalized.add(mappedRole to text)
+            }
+        }
+        val msgArray = JSONArray().apply {
+            normalized.forEach { (role, content) ->
+                put(JSONObject().put("role", role).put("content", content))
+            }
+        }
+        return JSONObject().apply {
+            put("model", modelId)
+            put("max_tokens", 4096)
+            put("temperature", 0.15)
+            if (systemTexts.isNotEmpty()) {
+                put("system", systemTexts.joinToString("\n\n"))
+            }
+            put("messages", msgArray)
+        }
+    }
+
+    internal fun extractOpenAiStyleText(bodyString: String, fallbackModel: String): Pair<String, String> {
+        val root = JSONObject(bodyString)
+        val returnedModel = root.optString("model").ifBlank { fallbackModel }
+        val choices = root.optJSONArray("choices")
+        val content = choices?.optJSONObject(0)?.optJSONObject("message")?.optString("content").orEmpty()
+        return content to returnedModel
+    }
+
+    internal fun extractGeminiText(bodyString: String, fallbackModel: String): Pair<String, String> {
+        val root = JSONObject(bodyString)
+        val returnedModel = root.optString("modelVersion").ifBlank { fallbackModel }
+        val candidates = root.optJSONArray("candidates")
+        val parts = candidates?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+        val sb = StringBuilder()
+        if (parts != null) {
+            for (i in 0 until parts.length()) {
+                val partText = parts.optJSONObject(i)?.optString("text").orEmpty()
+                if (partText.isNotBlank()) {
+                    if (sb.isNotEmpty()) sb.append("\n")
+                    sb.append(partText)
+                }
+            }
+        }
+        return sb.toString() to returnedModel
+    }
+
+    internal fun extractClaudeText(bodyString: String, fallbackModel: String): Pair<String, String> {
+        val root = JSONObject(bodyString)
+        val returnedModel = root.optString("model").ifBlank { fallbackModel }
+        val blocks = root.optJSONArray("content")
+        val sb = StringBuilder()
+        if (blocks != null) {
+            for (i in 0 until blocks.length()) {
+                val block = blocks.optJSONObject(i) ?: continue
+                if (block.optString("type") == "text") {
+                    val t = block.optString("text")
+                    if (t.isNotBlank()) {
+                        if (sb.isNotEmpty()) sb.append("\n")
+                        sb.append(t)
+                    }
+                }
+            }
+        }
+        return sb.toString() to returnedModel
+    }
+
+    internal fun isOpenAiReasoningModel(modelId: String): Boolean {
+        val lower = modelId.trim().lowercase()
+        return lower.startsWith("o1") || lower.startsWith("o3") || lower.startsWith("o4")
+    }
+
+    internal fun extractProviderError(body: String): String {
         return try {
             val json = JSONObject(body)
             val errObj = json.optJSONObject("error")
-            errObj?.optString("message").orEmpty().ifBlank { json.optString("message") }
+            errObj?.optString("message").orEmpty()
+                .ifBlank { json.optString("message") }
+                .ifBlank { body.take(180) }
         } catch (_: Exception) {
             body.take(180)
         }
@@ -578,6 +918,13 @@ class OpenRouterClient(
     companion object {
         private const val OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
         private const val OPENROUTER_MODELS_ENDPOINT = "https://openrouter.ai/api/v1/models"
+        private const val GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+        private const val GEMINI_MODELS_ENDPOINT = "$GEMINI_BASE_URL/models"
+        private const val OPENAI_ENDPOINT = "https://api.openai.com/v1/chat/completions"
+        private const val OPENAI_MODELS_ENDPOINT = "https://api.openai.com/v1/models"
+        private const val CLAUDE_ENDPOINT = "https://api.anthropic.com/v1/messages"
+        private const val CLAUDE_MODELS_ENDPOINT = "https://api.anthropic.com/v1/models"
+        private const val ANTHROPIC_VERSION = "2023-06-01"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 }

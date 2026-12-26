@@ -73,6 +73,14 @@ data class MedicineDetailPayload(
     @Json(name = "contraindications") val contraindications: String? = null,
     @Json(name = "approxMrpBdt") val approxMrpBdt: String? = null,
     @Json(name = "packInfo") val packInfo: String? = null,
+    @Json(name = "manufacturer") val manufacturer: String? = null,
+    @Json(name = "interaction") val interaction: String? = null,
+    @Json(name = "modeOfAction") val modeOfAction: String? = null,
+    @Json(name = "precautions") val precautions: String? = null,
+    @Json(name = "overdoseEffects") val overdoseEffects: String? = null,
+    @Json(name = "storageConditions") val storageConditions: String? = null,
+    @Json(name = "lastOnlineUpdatedAt") val lastOnlineUpdatedAt: Long? = null,
+    @Json(name = "liveSourceUrl") val liveSourceUrl: String? = null,
 )
 
 /**
@@ -183,6 +191,43 @@ enum class AppLanguage(val code: String, val nativeName: String) {
     BN("bn", "বাংলা"),
 }
 
+enum class AiProvider(
+    val id: String,
+    val displayName: String,
+    val keyPlaceholder: String,
+    val defaultModelId: String,
+    val supportsWebGrounding: Boolean,
+) {
+    OPENROUTER(
+        id = "openrouter",
+        displayName = "OpenRouter",
+        keyPlaceholder = "sk-or-v1-…",
+        defaultModelId = "openrouter/auto",
+        supportsWebGrounding = true,
+    ),
+    GEMINI(
+        id = "gemini",
+        displayName = "Gemini",
+        keyPlaceholder = "AIza…",
+        defaultModelId = "gemini-2.5-flash",
+        supportsWebGrounding = true,
+    ),
+    OPENAI(
+        id = "openai",
+        displayName = "OpenAI",
+        keyPlaceholder = "sk-proj-…",
+        defaultModelId = "gpt-4o-mini",
+        supportsWebGrounding = false,
+    ),
+    CLAUDE(
+        id = "claude",
+        displayName = "Claude",
+        keyPlaceholder = "sk-ant-…",
+        defaultModelId = "claude-3-5-haiku-latest",
+        supportsWebGrounding = false,
+    ),
+}
+
 @JsonClass(generateAdapter = true)
 data class ModelPreset(
     @Json(name = "id") val id: String,
@@ -255,6 +300,87 @@ object OpenRouterPresets {
             subtitle = "Mistral • Free tier",
         ),
     )
+
+    val geminiPresets = listOf(
+        ModelPreset(
+            id = "gemini-2.5-flash",
+            label = "gemini-2.5-flash",
+            subtitle = "Recommended • Fast clinical JSON & Google Search",
+        ),
+        ModelPreset(
+            id = "gemini-2.5-pro",
+            label = "gemini-2.5-pro",
+            subtitle = "Recommended • Deep clinical & interaction reasoning",
+        ),
+        ModelPreset(
+            id = "gemini-2.5-flash-lite",
+            label = "gemini-2.5-flash-lite",
+            subtitle = "Ultra-fast • Lightweight counter lookup",
+        ),
+        ModelPreset(
+            id = "gemini-2.0-flash",
+            label = "gemini-2.0-flash",
+            subtitle = "Google Gemini 2.0 Flash • Fast & reliable",
+        ),
+    )
+
+    val openAiPresets = listOf(
+        ModelPreset(
+            id = "gpt-4o-mini",
+            label = "gpt-4o-mini",
+            subtitle = "Recommended • Fast, affordable structured JSON",
+        ),
+        ModelPreset(
+            id = "gpt-4.1-mini",
+            label = "gpt-4.1-mini",
+            subtitle = "Recommended • Crisp clinical & brand summaries",
+        ),
+        ModelPreset(
+            id = "gpt-4.1",
+            label = "gpt-4.1",
+            subtitle = "OpenAI Flagship • High clinical precision",
+        ),
+        ModelPreset(
+            id = "gpt-4o",
+            label = "gpt-4o",
+            subtitle = "OpenAI GPT-4o • General medical reference",
+        ),
+        ModelPreset(
+            id = "o4-mini",
+            label = "o4-mini",
+            subtitle = "Reasoning • Multi-step differential guidance",
+        ),
+    )
+
+    val claudePresets = listOf(
+        ModelPreset(
+            id = "claude-3-5-haiku-latest",
+            label = "claude-3-5-haiku-latest",
+            subtitle = "Recommended • Fast & concise clinical JSON",
+        ),
+        ModelPreset(
+            id = "claude-3-7-sonnet-latest",
+            label = "claude-3-7-sonnet-latest",
+            subtitle = "Recommended • Nuanced clinical analysis",
+        ),
+        ModelPreset(
+            id = "claude-sonnet-4-20250514",
+            label = "claude-sonnet-4-20250514",
+            subtitle = "Claude Sonnet 4 • Deep pharmacology insight",
+        ),
+        ModelPreset(
+            id = "claude-3-5-sonnet-latest",
+            label = "claude-3-5-sonnet-latest",
+            subtitle = "Balanced speed & accuracy",
+        ),
+    )
+
+    fun presetsFor(provider: AiProvider): List<ModelPreset> = when (provider) {
+        AiProvider.OPENROUTER -> presets
+        AiProvider.GEMINI -> geminiPresets
+        AiProvider.OPENAI -> openAiPresets
+        AiProvider.CLAUDE -> claudePresets
+    }
 }
 
 @JsonClass(generateAdapter = true)
@@ -350,47 +476,77 @@ data class AppSettings(
     val showSafetyNotes: Boolean = true,
     val saveHistory: Boolean = true,
     val fontScale: FontScaleMode = FontScaleMode.STANDARD,
+    val aiProvider: AiProvider = AiProvider.OPENROUTER,
+    val providerApiKeys: Map<AiProvider, String> = emptyMap(),
+    val providerModelPresets: Map<AiProvider, String> = emptyMap(),
+    val providerUseCustomModel: Map<AiProvider, Boolean> = emptyMap(),
+    val providerCustomModels: Map<AiProvider, String> = emptyMap(),
 ) {
-    val effectiveModelId: String
-        get() = if (useCustomModel && customModelId.isNotBlank()) {
-            customModelId.trim()
+    fun apiKeyFor(provider: AiProvider = aiProvider): String {
+        val mapped = providerApiKeys[provider]?.trim().orEmpty()
+        if (mapped.isNotEmpty()) return mapped
+        return if (provider == aiProvider) apiKey.trim() else ""
+    }
+
+    fun modelPresetFor(provider: AiProvider = aiProvider): String {
+        val mapped = providerModelPresets[provider]?.trim().orEmpty()
+        if (mapped.isNotEmpty()) return mapped
+        return if (provider == aiProvider) {
+            selectedModelPreset.ifBlank { provider.defaultModelId }
         } else {
-            selectedModelPreset.ifBlank { OpenRouterPresets.DEFAULT_MODEL }
+            provider.defaultModelId
+        }
+    }
+
+    fun useCustomModelFor(provider: AiProvider = aiProvider): Boolean =
+        providerUseCustomModel[provider] ?: if (provider == aiProvider) useCustomModel else false
+
+    fun customModelIdFor(provider: AiProvider = aiProvider): String =
+        providerCustomModels[provider]?.trim() ?: if (provider == aiProvider) customModelId.trim() else ""
+
+    val activeApiKey: String
+        get() = apiKeyFor(aiProvider)
+
+    val effectiveModelId: String
+        get() = if (useCustomModelFor(aiProvider) && customModelIdFor(aiProvider).isNotBlank()) {
+            customModelIdFor(aiProvider)
+        } else {
+            modelPresetFor(aiProvider)
         }
 
     val hasApiKey: Boolean
-        get() = apiKey.trim().isNotEmpty()
+        get() = activeApiKey.isNotEmpty()
 }
 
 sealed class LookupError(val title: String, val message: String) {
     data object MissingApiKey : LookupError(
-        title = "OpenRouter API Key Needed",
-        message = "Add your OpenRouter API key in Settings to unlock AI Search and AI Chatbot.",
+        title = "AI API Key Needed",
+        message = "Add an API key for OpenRouter, Gemini, OpenAI, or Claude in Settings to unlock AI Search and AI Chatbot.",
     )
 
     data class Unauthorized(val detail: String) : LookupError(
         title = "Invalid API Key",
-        message = detail.ifBlank { "OpenRouter rejected your API key (401/403). Please verify it in Settings." },
+        message = detail.ifBlank { "The selected AI provider rejected your API key (401/403). Please verify it in Settings." },
     )
 
     data class OutOfCredits(val detail: String) : LookupError(
-        title = "Out of OpenRouter Credits",
-        message = detail.ifBlank { "Your OpenRouter account returned 402 (insufficient credits). Top up credits or switch to another key." },
+        title = "Quota / Billing Limit Reached",
+        message = detail.ifBlank { "Your AI provider account returned a billing/quota limit error (402). Top up credits or switch provider/key." },
     )
 
     data class RateLimited(val detail: String) : LookupError(
         title = "Rate Limited (429)",
-        message = detail.ifBlank { "Too many requests were sent to OpenRouter. Please wait a few seconds and retry." },
+        message = detail.ifBlank { "Too many requests were sent to the AI provider. Please wait a few seconds and retry." },
     )
 
     data class Network(val detail: String) : LookupError(
         title = "Connection Issue",
-        message = detail.ifBlank { "Could not reach OpenRouter. Check your internet connection." },
+        message = detail.ifBlank { "Could not reach the server. Check your internet connection." },
     )
 
     data class Server(val code: Int, val detail: String) : LookupError(
-        title = "OpenRouter Error ($code)",
-        message = detail.ifBlank { "OpenRouter returned HTTP $code. Try again or pick another model in Settings." },
+        title = "AI Provider Error ($code)",
+        message = detail.ifBlank { "AI provider returned HTTP $code. Try again or pick another model/provider in Settings." },
     )
 
     data class Parse(val detail: String) : LookupError(

@@ -4,6 +4,22 @@ All notable changes to **MediDesk** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-12-26
+
+### Added
+- **Live Online Medicine Data Updates (MedEx BD)**: Added a dedicated `LiveMedicineCatalogClient` and `MedExHtmlParser` to pull up-to-date retail unit prices, multi-pack pricing (including `NxM` notation such as `(3 x 10: ৳ 576.00)` for `Xyflo 10 mg Tablet` at `৳ 19.20/pc`), manufacturer details, DGDA DAR, generic monographs, mode of action, drug interactions, precautions, overdose effects, storage conditions, and equivalent alternate brands directly from `medex.com.bd` without requiring an AI key.
+- **On-Demand & Batch Live Sync**: Added a live refresh button on every medicine detail page (`MedEx Live` badge, last-updated online timestamp, and clickable `https://` source link), live online search fallback when a brand is not found in the local catalog, and integrated live catalog syncing into **Update DB** while preserving saved bookmarks.
+- **Multi-Provider AI Support**: Expanded AI configuration beyond OpenRouter to support **OpenRouter**, **Google Gemini**, **OpenAI**, and **Anthropic Claude**, with a segmented provider selector, per-provider saved API keys, per-provider model presets and live model syncing, custom model IDs, and web grounding support for OpenRouter and Gemini.
+- **Live-Synced Catalog Badge & Provider Header**: Added a live-updated brand count status pill next to the offline catalog count and displayed the active AI provider name alongside the model ID in **AI Chatbot**.
+
+### Changed
+- **Expanded Detail & Pricing Formatting**: Updated `OfflineCatalogDatabase` to open with writable fallback and automatically add live-sync monograph columns (`last_online_updated_at`, `source_url`, `overdose_effects`, `storage_conditions`), updated `MedicinePriceFormatter` to parse `NxM` multi-pack strings, and refined `DetailView` to display manufacturer, mode of action, drug interactions, precautions, overdose effects, storage conditions, and source attribution.
+- **Version Bump & Documentation**: Incremented version to `1.7.0` (`versionCode = 7`), added UI screenshots under `docs/screenshots/`, and updated `README.md` with current features and release info.
+- **Provider-Specific API Handling**: Updated `OpenRouterClient` request builders and text extractors for Gemini (`google_search` grounding compatibility), OpenAI (omitting `temperature` for `o1`/`o3`/`o4` reasoning models), and Claude (merging adjacent same-role turns and setting `system` / `max_tokens`), with bilingual EN/BN strings for all new controls and status messages.
+
+### Fixed
+- **Room Cache Shadowing Fresh Live Data**: Updated detail selection so newly live-synced catalog records take precedence over older cached Room entries while preserving `isBookmarked`.
+
 ## [1.6.0] - 2026-12-24
 
 ### Added

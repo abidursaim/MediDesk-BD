@@ -1,8 +1,29 @@
-# MediDesk
+<div align="center">
+  <img src="app/src/main/res/drawable/app_logo.png" alt="MediDesk Logo" width="96" />
 
-A fast, clean, responsive **Android pharmacy counter medicine lookup & generic alternative finder** inspired by **DIMS**, powered by an indexed 51,145-brand offline catalog and optional gated OpenRouter AI.
+  # MediDesk
+
+  **Fast, bilingual Android pharmacy counter medicine lookup, live online pricing & generic alternative finder** inspired by **DIMS**, powered by an indexed **51,145-brand offline catalog**, **live MedEx BD online updates**, and optional **multi-provider AI**.
+
+  ![Version](https://img.shields.io/badge/version-1.7.0%20(build%207)-12604D?style=flat-square)
+  ![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024--37)-0E5A47?style=flat-square)
+  ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose%20%2B%20M3-1E6B56?style=flat-square)
+  ![License](https://img.shields.io/badge/license-MIT-486059?style=flat-square)
+</div>
 
 > **Disclaimer:** For pharmacy reference only. Always verify generic name, strength, dosage form, MRP, and prescription details before dispensing.
+
+---
+
+## Screenshots
+
+| Counter Dashboard | Live Medicine Detail (`MedEx Live`) |
+| :---: | :---: |
+| <img src="docs/screenshots/dashboard.jpg" alt="MediDesk Dashboard UI Preview" width="260" /> | <img src="docs/screenshots/medicine_detail.jpg" alt="MediDesk Medicine Detail UI Preview" width="260" /> |
+| **Company Search & Catalog Browser** | **Multi-Provider AI Settings** |
+| <img src="docs/screenshots/company_browse.jpg" alt="MediDesk Company Search UI Preview" width="260" /> | <img src="docs/screenshots/ai_settings.jpg" alt="MediDesk Multi-Provider AI Settings UI Preview" width="260" /> |
+
+<sub>*UI preview renders generated from the app's Material 3 theme and layouts.*</sub>
 
 ---
 
@@ -10,61 +31,68 @@ A fast, clean, responsive **Android pharmacy counter medicine lookup & generic a
 
 ### 1. Built-In Offline Medicine Database (51,145+ Brands)
 - Works **immediately on first launch** with zero internet connection or API key required.
-- Bundles an indexed, read-only SQLite catalog (`app/src/main/assets/medidesk_catalog.db`, ~3.5 MB compressed inside the APK):
+- Bundles an indexed SQLite catalog (`app/src/main/assets/medidesk_catalog.db`, ~3.5 MB compressed inside the APK):
   - **51,145 deduplicated human allopathic brands**
   - **2,688 generic ingredient groups**
   - **526 pharmaceutical manufacturers**
   - **38,800 brands** linked with clinical indications, adult/pediatric dosing, pregnancy category, side effects, and contraindications
   - **40,689 brands** with retail unit prices (`৳`, shown by default and toggleable in Settings)
   - **31,512 brands** with official **DGDA DAR** registration numbers
-- Includes a one-tap **Update DB** action directly on the starting **Dashboard** header as well as auto-sync settings.
+- Includes a one-tap **Update DB** action directly on the starting **Dashboard** header plus auto-sync settings.
 
-### 2. Clear Dashboard & Tailored Brand / Generic / Company Lookup
-- **Big-Button Starting Dashboard:** Clean counter action buttons for **Brand Name Search**, **Generic Name Search**, and **Company Search**, plus visible **Search via AI** and **AI Chatbot** options that unlock as soon as an OpenRouter API key is added.
-- **Brand Search Display:** Shows **Brand Name** large first, followed by **Generic Name** directly beneath, then brief indications, adult/pediatric dosage, safety notes, and a sticky filterable **Alternative Brands** list with **"Show more"** pagination where clicking any alternative opens that brand's detail page.
+### 2. Live Online Medicine Data & Price Updates (`MedEx BD`)
+- **Up-to-Date Anytime — No AI Key Required:** Refresh any medicine directly from its detail screen using the live refresh button, or sync priority/bookmarked medicines via **Update DB**.
+- **Complete Live Monographs:** Pulls unit retail price, multi-pack pricing (including `NxM` notation such as `Xyflo 10 mg Tablet` at `৳ 19.20/pc` and `3 x 10: ৳ 576.00`), manufacturer, DGDA DAR, generic, indications, adult/pediatric dosing, mode of action, drug interactions, precautions, contraindications, side effects, pregnancy & lactation, overdose effects, storage conditions, and equivalent alternate brands.
+- **Persistent Local Sync:** Stores live updates directly in the writable local SQLite catalog (`last_online_updated_at`, `source_url`, `overdose_effects`, `storage_conditions`), displays a **MedEx Live** badge with timestamp and source link, tracks live-updated brand counts on the search header, and preserves saved bookmarks.
+- **Live Search Fallback:** Automatically checks live online results when a searched brand is missing from the local catalog before falling back to AI.
+
+### 3. Clear Dashboard & Tailored Brand / Generic / Company Lookup
+- **Big-Button Starting Dashboard:** Clean counter action buttons for **Brand Name Search**, **Generic Name Search**, and **Company Search**, plus visible **Search via AI** and **AI Chatbot** options that unlock once an API key is saved.
+- **Brand Search Display:** Shows **Brand Name** large first, **Generic Name** and manufacturer beneath, pricing (`৳`), clinical monograph sections, and a sticky filterable **Alternative Brands** list with **"Show more"** pagination where clicking any alternative opens that brand's detail page.
 - **Generic Search Display:** Shows **Generic Name** large with **only the Medicine List** underneath for rapid generic-to-brand counter dispensing.
-- **Company Search & Catalog Browser:** Search across 512 active pharmaceutical manufacturers (from 526 registered companies), view total medicine & generic counts, and browse a selected company's full catalog with live text filtering, dosage-form filter chips, **A–Z Brand / By Generic** sorting, and pagination.
+- **Company Search & Catalog Browser:** Search across 512 active pharmaceutical manufacturers, view total medicine & generic counts, and browse a selected company's full catalog with live text filtering, dosage-form filter chips, **A–Z Brand / By Generic** sorting, and pagination.
 
-### 3. Gated OpenRouter AI Integration (Client-Side BYOK)
-- No hardcoded API keys. Enter your own **OpenRouter API key** inside **Settings** (stored locally on-device via Android DataStore).
-- **Visible Until Configured, Ready When Needed:** **Search via AI**, **AI Chatbot**, the **Search via AI** mode chip, AI model controls, and **AI Refresh** remain clearly visible in the UI in a locked/disabled state until an OpenRouter API key is provided.
-- **Refined Searchable Model Selector:** Search models live by name, provider, or ID, filter across **All**, **Recommended**, and **Free** tabs, sync live presets from OpenRouter (`Update AI Models`), or pick a custom OpenRouter model ID.
-- **Guided Structured AI Responses (`response_format: { type: "json_object" }`):**
-  - *Disease & General Queries (Search via AI & AI Chatbot):* Automatically responds in exact order with clean multi-line wrapping:
-    1. **Normal Medicine Usage with Common Brands**
-    2. **Intense / Strong Medicines**
-    3. **Brief Dosage Guide**
+### 4. Multi-Provider AI Integration (Client-Side BYOK)
+- Supports **OpenRouter**, **Google Gemini**, **OpenAI**, and **Anthropic Claude** — no hardcoded keys. API keys are stored locally on-device via Android DataStore, saved separately per provider so switching providers never loses your keys.
+- **Visible Until Configured, Ready When Needed:** **Search via AI**, **AI Chatbot**, the **Search via AI** mode chip, AI model controls, and **AI Refresh** remain clearly visible in a locked/disabled state until a key is added for the active provider.
+- **Searchable Per-Provider Model Selector:** Search models live by name, provider, or ID, filter presets (including **All**, **Recommended**, and **Free** tabs on OpenRouter), sync live model lists (`Update AI Models`), or enter custom model IDs.
+- **Provider-Aware API Handling:**
+  - Supports **Web Search Grounding** on **OpenRouter** (`plugins: [{ id: "web" }]`) and **Google Gemini** (`google_search`).
+  - Handles **OpenAI** reasoning models (`o1`/`o3`/`o4`) and **Anthropic Claude** message turn rules automatically.
+  - Displays the active provider name alongside the model ID in **AI Chatbot**.
+- **Guided Structured AI Responses:**
+  - *Disease & General Queries:* Returns **1. Normal Medicine Usage with Common Brands**, **2. Intense / Strong Medicines**, and **3. Brief Dosage Guide**.
   - *Brand / Generic Queries:* Returns **Medicine List**, **Medicine Reasons Brief**, and **Brief Dosage**.
-- Supports optional **Web Search Grounding** (`plugins: [{ id: "web" }]`), generating AI responses in **English** or **Bengali (`বাংলা`)**, and typed error banners for `401/403`, `402`, `429`, network, and parse errors.
+  - Supports **English** and **Bengali (`বাংলা`)** output with typed error banners (`401/403`, `402`, `429`, network, and parse errors).
 
-### 4. Auto Updates, Local Cache & Counter Preferences
-- **Auto App Update Check:** Checks versioned GitHub Releases (`v*`) for newer `.apk` builds and surfaces a one-tap download banner.
-- **Auto Database Sync:** Safely validates (`SQLite format 3` + `PRAGMA quick_check`) and swaps updated SQLite medicine catalogs when published.
-- **Counter Preferences & Info:** Customize **Counter Text Size** (`Compact`, `Standard`, `Large`), toggle **Approx. MRP (`৳`)** (on by default), toggle **Clinical Safety Notes**, enable/disable **Recent Lookup History**, **Export / Import `.json` Backups** via Android's Storage Access Framework, view the **About & Developer** section (in Dashboard & Settings), and permanently dismiss the one-time bottom pharmacy reference disclaimer via its top-right `✕` button.
+### 5. Auto Updates, Local Cache & Counter Preferences
+- **Auto App Update Check:** Checks versioned GitHub Releases (`v*`) for newer `.apk` builds and verifies package name, version progression, signing certificate, and `SHA-256` checksum before installing.
+- **Auto Database Sync:** Safely validates (`SQLite format 3` + `PRAGMA quick_check`) and swaps updated SQLite medicine catalogs when published, plus syncs live MedEx BD records.
+- **Counter Preferences & Info:** Customize **Counter Text Size** (`Compact`, `Standard`, `Large`), toggle **Approx. MRP (`৳`)**, toggle **Clinical Safety Notes**, enable/disable **Recent Lookup History**, **Export / Import `.json` Backups** via Android's Storage Access Framework, view **About & Developer**, and permanently dismiss the one-time bottom disclaimer banner.
 
-### 5. Bilingual & Calm Counter UI
+### 6. Bilingual & Calm Counter UI
 - Full **English & Bengali (`বাংলা`)** interface with a one-tap top-bar toggle and Settings picker.
 - Built with **Kotlin**, **Jetpack Compose**, and **Material Design 3**.
-- Custom botanical apothecary logo (`#12362F` backdrop) and matching **Deep Pine, Mint, Coral, Saffron & Warm Ivory** light palette with **Pure Black (`#000000`)** dark mode (`System / Light / Dark` picker in Settings).
-- Custom bundled Google Fonts: **Plus Jakarta Sans**, **Inter**, **JetBrains Mono**, and **Noto Sans Bengali**.
+- Botanical apothecary logo (`#12362F` backdrop) and matching **Deep Pine, Mint, Coral, Saffron & Warm Ivory** light palette with **Pure Black (`#000000`)** dark mode (`System / Light / Dark` picker in Settings).
+- Bundled local Google Fonts: **Plus Jakarta Sans**, **Inter**, **JetBrains Mono**, and **Noto Sans Bengali**.
 - Edge-to-edge adaptive layout for Android phones, foldables, and tablets.
 
 ---
 
 ## Building Versioned APKs via GitHub Actions
 
-This repository includes an automated workflow at [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) modeled for versioned APK artifacts and GitHub Releases.
+This repository includes an automated workflow at [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) for versioned APK artifacts and GitHub Releases.
 
-### Automatic Versioned Releases & Artifacts (No Secrets Required)
-1. Update `versionCode` and `versionName` in `app/build.gradle.kts` (currently `versionCode = 6`, `versionName = "1.6.0"`).
+### Automatic Versioned Releases & Artifacts
+1. Update `versionCode` and `versionName` in `app/build.gradle.kts` (currently `versionCode = 7`, `versionName = "1.7.0"`).
 2. Push to `main` / `master` or trigger **Actions → Build & Release MediDesk APK → Run workflow**.
-3. The workflow builds the APK, runs unit & Robolectric tests, renames outputs to **`MediDesk-v<version>.apk`** (and **`MediDesk-v<version>-release.apk`** when release signing secrets are set) alongside `SHA256SUMS.txt`, uploads the workflow artifact, and publishes the versioned **`v<version>` GitHub Release**.
+3. The workflow builds the APK, runs unit & Robolectric tests, verifies the APK signature, outputs **`MediDesk-v<version>.apk`** (and **`MediDesk-v<version>-release.apk`** when release signing secrets are set) alongside `SHA256SUMS.txt`, uploads the workflow artifact, and publishes the versioned **`v<version>` GitHub Release**.
 4. Pull Requests build, test, and upload artifacts without modifying Releases.
 
-> **Note:** The repository includes `debug.keystore.base64` so CI signs debug APKs with the same persistent certificate across builds (preventing package-conflict errors during updates). If `debug.keystore.base64` is absent, the workflow falls back to generating a temporary keystore.
+> **Note:** The repository includes `debug.keystore.base64` so CI signs debug APKs with the same persistent certificate across builds (preventing package-conflict errors during updates).
 
 ### Signed Release APK & Tag Releases (Optional)
-To generate a signed release APK on `v*` tag pushes, branch pushes, or manual runs, add these repository secrets under **Settings → Secrets and variables → Actions**:
+Add these repository secrets under **Settings → Secrets and variables → Actions** to also publish a signed release APK:
 
 | Secret Name | Description |
 | :--- | :--- |
@@ -74,8 +102,8 @@ To generate a signed release APK on `v*` tag pushes, branch pushes, or manual ru
 
 Push a matching version tag to publish a versioned GitHub Release directly:
 ```bash
-git tag v1.6.0
-git push origin v1.6.0
+git tag v1.7.0
+git push origin v1.7.0
 ```
 
 ---
@@ -96,8 +124,9 @@ git push origin v1.6.0
      -keyalg RSA -keysize 2048 -validity 10000 \
      -dname "CN=Android Debug,O=Android,C=US"
    ```
-3. Build the debug APK:
+3. Build and test:
    ```bash
+   ./gradlew :app:testDebugUnitTest
    ./gradlew :app:assembleDebug
    ```
 4. Locate the output APK at `app/build/outputs/apk/debug/app-debug.apk`.
@@ -113,17 +142,20 @@ app/src/main/
 ├── java/com/example/
 │   ├── MainActivity.kt
 │   ├── data/
-│   │   ├── local/                 # OfflineCatalogDatabase, Room DB, DAO, DataStore
-│   │   ├── model/                 # Domain, OpenRouter & Backup JSON models
-│   │   ├── remote/                # OpenRouter & AppUpdater OkHttp/Moshi clients
-│   │   └── repository/            # Offline-first repository
+│   │   ├── local/                 # OfflineCatalogDatabase (with live-sync columns), Room DB, DAO, DataStore
+│   │   ├── model/                 # Domain, Multi-Provider AI & Backup JSON models
+│   │   ├── remote/                # LiveMedicineCatalogClient (MedEx BD), OpenRouterClient (multi-provider AI), AppUpdaterClient, ApkUpdateManager
+│   │   └── repository/            # Offline-first + live-sync repository
 │   └── ui/
 │       ├── MediDeskApp.kt         # Adaptive root shell, sidebar, SAF backup launchers
 │       ├── components/            # CommonComponents, SearchSection, CompanyBrowseSection, DetailView, AiChatbotScreen, AboutDeveloperSection, SettingsDialog
 │       ├── i18n/                  # English & Bengali strings + medicine localizer
 │       ├── theme/                 # Deep Pine, Mint, Coral, Saffron & Pure-Black Dark Material 3 palette & fonts
+│       ├── util/                  # MedicinePriceFormatter (unit & NxM multi-pack pricing)
 │       └── viewmodel/             # MediDeskViewModel (StateFlow MVVM)
 └── res/                           # Adaptive icon, fonts, EN/BN strings & themes
+docs/
+└── screenshots/                   # README UI preview screenshots
 .github/
 ├── workflows/build-apk.yml        # Versioned GitHub Actions APK build & release workflow
 └── ISSUE_TEMPLATE/                # Bug report & medicine correction templates
@@ -131,13 +163,18 @@ app/src/main/
 
 ---
 
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for the complete version history.
+
 ## Data Sources & Attribution
 
-The bundled offline catalog merges and deduplicates the following public pharmaceutical datasets:
+The bundled offline catalog merges and deduplicates the following public pharmaceutical datasets, supplemented by optional on-demand live lookups:
 
-1. **[Mahadih534/all-Bangladeshi-medicines](https://huggingface.co/datasets/Mahadih534/all-Bangladeshi-medicines)** — MedEx brand, dosage, strength, manufacturer, and unit price dataset.
-2. **[sabsar42/Bangladesh-Medicine-Data-Analysis](https://github.com/sabsar42/Bangladesh-Medicine-Data-Analysis)** — DGDA allopathic human medicine registry including DAR numbers and retail prices.
-3. **[WSAyan/medicinedb](https://github.com/WSAyan/medicinedb)** (MIT License) — Structured medicine database with generic monographs (indications, dosing, precautions, contraindications, side effects, pregnancy category, therapeutic classes).
+1. **[MedEx Bangladesh](https://medex.com.bd/)** — Live online pricing, multi-pack info, monographs, and equivalent brand refreshes.
+2. **[Mahadih534/all-Bangladeshi-medicines](https://huggingface.co/datasets/Mahadih534/all-Bangladeshi-medicines)** — MedEx brand, dosage, strength, manufacturer, and unit price dataset.
+3. **[sabsar42/Bangladesh-Medicine-Data-Analysis](https://github.com/sabsar42/Bangladesh-Medicine-Data-Analysis)** — DGDA allopathic human medicine registry including DAR numbers and retail prices.
+4. **[WSAyan/medicinedb](https://github.com/WSAyan/medicinedb)** (MIT License) — Structured medicine database with generic monographs (indications, dosing, precautions, contraindications, side effects, pregnancy category, therapeutic classes).
 
 ---
 
