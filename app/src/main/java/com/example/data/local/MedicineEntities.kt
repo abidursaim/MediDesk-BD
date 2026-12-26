@@ -5,9 +5,10 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
- * Scalable self-populating Bangladeshi medicine catalog table.
- * Populated via streaming GitHub JSON sync (CatalogSyncWorker) and
- * live internet auto-learn lookups (MedEx BD / OpenRouter :online).
+ * Scalable self-building Bangladeshi medicine catalog table.
+ * Starts empty (0 bundled records) and is populated on explicit user action
+ * via [com.example.data.remote.OnDeviceCatalogBuilder] and live multi-source
+ * lookups ([com.example.data.remote.MultiSourceMedicineFetcher]).
  */
 @Entity(
     tableName = "medicines",
@@ -76,3 +77,10 @@ data class CachedVariantQueryEntity(
     val sourceModel: String = "",
     val webGrounded: Boolean = false,
 )
+
+data class RoomCompanyRow(
+    val name: String,
+    val brandCount: Int,
+    val genericCount: Int,
+)
+

@@ -45,6 +45,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.HorizontalDivider
@@ -56,6 +57,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -66,16 +68,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.model.AppLanguage
 import com.example.data.model.AppUpdateDownloadState
 import com.example.data.model.CachedMedicineRecord
 import com.example.data.model.SearchMode
@@ -87,8 +93,10 @@ import com.example.ui.components.AppUpdateConflictDialog
 import com.example.ui.components.DisclaimerFooter
 import com.example.ui.components.MediDeskTopBar
 import com.example.ui.components.MedicineDetailView
+import com.example.ui.components.OfflineCatalogBuilderCard
 import com.example.ui.components.SearchHeaderAndResults
 import com.example.ui.components.SettingsDialog
+import com.example.ui.components.WelcomeScreen
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.theme.BookmarkGold
 import com.example.ui.theme.LocalMediDeskColors
@@ -115,7 +123,18 @@ private enum class ActiveDestination {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MediDeskApp(
-    viewModel: MediDeskViewModel = viewModel(),
+    viewModel: MediDeskViewModel = run {
+        val app = LocalContext.current.applicationContext as android.app.Application
+        viewModel(
+            factory = remember(app) {
+                object : androidx.lifecycle.ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                        MediDeskViewModel(app) as T
+                }
+            },
+        )
+    },
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val systemDark = isSystemInDarkTheme()
@@ -252,7 +271,7 @@ fun MediDeskApp(
             uiState.aiSearchState !is AiSearchUiState.Idle
         )
 
-    BackHandler(enabled = destination != ActiveDestination.DASHBOARD || hasActiveSubSearch) {
+    BackHandler(enabled = uiState.welcomeCompleted == true && (destination != ActiveDestination.DASHBOARD || hasActiveSubSearch)) {
         when {
             destination == ActiveDestination.DETAIL -> viewModel.navigateBackFromDetail()
             destination == ActiveDestination.CHATBOT -> viewModel.closeChatbot()
@@ -270,11 +289,45 @@ fun MediDeskApp(
         val isImeVisible = WindowInsets.isImeVisible
         val showDisclaimerBar = uiState.disclaimerDismissed == false && !isImeVisible
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
-        ) {
+        when (uiState.welcomeCompleted) {
+            null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(semantic.heroStart, semantic.heroEnd),
+                            ),
+                        ),
+                )
+            }
+
+            false -> {
+                WelcomeScreen(
+                    language = uiState.settings.language,
+                    roomCatalogCount = uiState.roomCatalogCount,
+                    catalogBuildProgress = uiState.catalogBuildProgress,
+                    crawlAllLetters = uiState.crawlAllLetters,
+                    selectedCrawlLetters = uiState.selectedCrawlLetters,
+                    hasPausedCatalogBuild = uiState.hasPausedCatalogBuild,
+                    onToggleLanguage = { viewModel.toggleQuickLanguage(uiState.settings.language) },
+                    onSetCrawlAllLetters = { viewModel.setCrawlAllLetters(it) },
+                    onToggleCrawlLetter = { viewModel.toggleCrawlLetter(it) },
+                    onSelectAllCrawlLetters = { viewModel.selectAllCrawlLetters() },
+                    onClearCrawlLetters = { viewModel.clearCrawlLetters() },
+                    onStartBuildCatalog = { viewModel.startOrUpdateOfflineCatalog(resume = false) },
+                    onPauseBuildCatalog = { viewModel.pauseOfflineCatalogBuild() },
+                    onResumeBuildCatalog = { viewModel.startOrUpdateOfflineCatalog(resume = true) },
+                    onCancelBuildCatalog = { viewModel.cancelOfflineCatalogBuild() },
+                    onContinueToApp = { viewModel.completeWelcomeAndEnterApp() },
+                )
+            }
+
+            true -> Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background),
+            ) {
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -392,6 +445,7 @@ fun MediDeskApp(
                                             detailState = uiState.detailState,
                                             isRefreshing = uiState.isRefreshingDetail,
                                             isRefreshingOnline = uiState.isRefreshingDetailOnline,
+                                            isFetchingOnlineAlternatives = uiState.isFetchingOnlineAlternatives,
                                             isLoadingClinicalGuide = uiState.isLoadingClinicalGuide,
                                             clinicalGuide = uiState.clinicalGuide,
                                             hasApiKey = uiState.settings.hasApiKey,
@@ -403,6 +457,7 @@ fun MediDeskApp(
                                             onShowAlternativeBrands = { generic, strength ->
                                                 viewModel.showAlternativeBrandsForGeneric(generic, strength)
                                             },
+                                            onFetchAllOnlineAlternatives = { viewModel.fetchAllOnlineAlternatives() },
                                             onRequestClinicalGuide = { forceRefresh ->
                                                 viewModel.requestClinicalDosageGuide(forceRefresh)
                                             },
@@ -443,14 +498,17 @@ fun MediDeskApp(
                                                 appUpdateInfo = uiState.appUpdateInfo,
                                                 appUpdateDownloadState = uiState.appUpdateDownloadState,
                                                 isSyncingDb = uiState.isSyncingDb,
-                                                isDownloadingInitialCatalog = uiState.isDownloadingInitialCatalog,
-                                                catalogSyncProgress = uiState.catalogSyncProgress,
+                                                roomCatalogCount = uiState.roomCatalogCount,
+                                                catalogBuildProgress = uiState.catalogBuildProgress,
                                                 showQuickAccessStrip = !isWideScreen,
                                                 onSelectDashboardAction = { viewModel.selectDashboardAction(it) },
                                                 onOpenChatbot = { viewModel.openChatbot() },
                                                 onQueryChange = { viewModel.onSearchQueryChanged(it) },
                                                 onSubmitSearch = { q, refresh -> viewModel.submitSearch(q, refresh) },
                                                 onSearchLiveMarketPrice = { q -> viewModel.searchLiveMarketPrice(q) },
+                                                onOpenCatalogBuilder = { viewModel.openCatalogBuilderDialog() },
+                                                onPauseBuildCatalog = { viewModel.pauseOfflineCatalogBuild() },
+                                                onResumeBuildCatalog = { viewModel.startOrUpdateOfflineCatalog(resume = true) },
                                                 onClearSearch = { viewModel.clearSearch() },
                                                 onSelectVariant = { viewModel.selectVariant(it) },
                                                 onSelectCompany = { viewModel.selectCompany(it) },
@@ -493,10 +551,12 @@ fun MediDeskApp(
                     verificationReport = uiState.verificationReport,
                     isVerifyingDatabases = uiState.isVerifyingDatabases,
                     roomCatalogCount = uiState.roomCatalogCount,
-                    catalogSyncProgress = uiState.catalogSyncProgress,
+                    catalogBuildProgress = uiState.catalogBuildProgress,
+                    crawlAllLetters = uiState.crawlAllLetters,
+                    selectedCrawlLetters = uiState.selectedCrawlLetters,
+                    hasPausedCatalogBuild = uiState.hasPausedCatalogBuild,
                     cachedCount = uiState.cachedCount,
                     isCheckingAppUpdate = uiState.isCheckingAppUpdate,
-                    isSyncingDb = uiState.isSyncingDb,
                     isUpdatingAi = uiState.isUpdatingAi,
                     appUpdateInfo = uiState.appUpdateInfo,
                     appUpdateDownloadState = uiState.appUpdateDownloadState,
@@ -509,7 +569,14 @@ fun MediDeskApp(
                     onOpenInstallPermissionSettings = openInstallPermissionSettings,
                     onOpenReleasePage = openReleasePage,
                     onDismissUpdateBanner = { viewModel.dismissAppUpdateBanner() },
-                    onSyncDbNow = { repo -> viewModel.syncDatabaseNow(repo) },
+                    onSetCrawlAllLetters = { viewModel.setCrawlAllLetters(it) },
+                    onToggleCrawlLetter = { viewModel.toggleCrawlLetter(it) },
+                    onSelectAllCrawlLetters = { viewModel.selectAllCrawlLetters() },
+                    onClearCrawlLetters = { viewModel.clearCrawlLetters() },
+                    onStartBuildCatalog = { viewModel.startOrUpdateOfflineCatalog(resume = false) },
+                    onPauseBuildCatalog = { viewModel.pauseOfflineCatalogBuild() },
+                    onResumeBuildCatalog = { viewModel.startOrUpdateOfflineCatalog(resume = true) },
+                    onCancelBuildCatalog = { viewModel.cancelOfflineCatalogBuild() },
                     onUpdateAiNow = { provider, key -> viewModel.updateAiModelsNow(provider, key) },
                     onExportJson = {
                         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
@@ -521,6 +588,83 @@ fun MediDeskApp(
                     onVerifyOfflineDb = { viewModel.verifyOfflineDatabase() },
                     onClearCache = { viewModel.clearAllCache() },
                 )
+            }
+
+            if (uiState.catalogBuilderDialogVisible) {
+                Dialog(
+                    onDismissRequest = { viewModel.closeCatalogBuilderDialog() },
+                    properties = DialogProperties(usePlatformDefaultWidth = false),
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(24.dp),
+                        border = BorderStroke(1.dp, semantic.cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 520.dp)
+                            .padding(horizontal = 16.dp, vertical = 24.dp)
+                            .testTag("catalog_builder_dialog"),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = if (uiState.settings.language == AppLanguage.BN) {
+                                        "অফলাইন ডেটাবেস বিল্ডার"
+                                    } else {
+                                        "Offline Catalog Builder"
+                                    },
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                IconButton(
+                                    onClick = { viewModel.closeCatalogBuilderDialog() },
+                                    modifier = Modifier.testTag("catalog_builder_close_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Close catalog builder",
+                                    )
+                                }
+                            }
+                            OfflineCatalogBuilderCard(
+                                language = uiState.settings.language,
+                                roomCatalogCount = uiState.roomCatalogCount,
+                                progress = uiState.catalogBuildProgress,
+                                crawlAllLetters = uiState.crawlAllLetters,
+                                selectedLetters = uiState.selectedCrawlLetters,
+                                hasPausedBuild = uiState.hasPausedCatalogBuild,
+                                onSetCrawlAllLetters = { viewModel.setCrawlAllLetters(it) },
+                                onToggleLetter = { viewModel.toggleCrawlLetter(it) },
+                                onSelectAllLetters = { viewModel.selectAllCrawlLetters() },
+                                onClearLetters = { viewModel.clearCrawlLetters() },
+                                onStartBuild = { viewModel.startOrUpdateOfflineCatalog(resume = false) },
+                                onPauseBuild = { viewModel.pauseOfflineCatalogBuild() },
+                                onResumeBuild = { viewModel.startOrUpdateOfflineCatalog(resume = true) },
+                                onCancelBuild = { viewModel.cancelOfflineCatalogBuild() },
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                TextButton(
+                                    onClick = { viewModel.closeCatalogBuilderDialog() },
+                                ) {
+                                    Text(if (uiState.settings.language == AppLanguage.BN) "বন্ধ করুন" else "Done")
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             val conflictState = uiState.appUpdateDownloadState as? AppUpdateDownloadState.ConflictDetected
@@ -541,6 +685,7 @@ fun MediDeskApp(
                     onDismiss = { aboutDialogVisible = false },
                 )
             }
+        }
         }
     }
 }

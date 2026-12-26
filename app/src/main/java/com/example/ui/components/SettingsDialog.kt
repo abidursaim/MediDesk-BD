@@ -89,14 +89,13 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
 import com.example.data.model.AppUpdateDownloadState
 import com.example.data.model.AppUpdateInfo
-import com.example.data.model.DEFAULT_REMOTE_CATALOG_URL
 import com.example.data.model.FontScaleMode
 import com.example.data.model.ModelPreset
 import com.example.data.model.OpenRouterPresets
 import com.example.data.model.ReleaseApkAsset
 import com.example.data.model.ThemeMode
 import com.example.data.remote.AppUpdaterClient
-import com.example.data.remote.CatalogSyncProgress
+import com.example.data.remote.CatalogBuildProgress
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalMediDeskColors
@@ -116,10 +115,12 @@ fun SettingsDialog(
     verificationReport: DatabaseVerificationReport? = null,
     isVerifyingDatabases: Boolean = false,
     roomCatalogCount: Int = 0,
-    catalogSyncProgress: CatalogSyncProgress? = null,
+    catalogBuildProgress: CatalogBuildProgress = CatalogBuildProgress(),
+    crawlAllLetters: Boolean = true,
+    selectedCrawlLetters: Set<String> = CatalogBuildProgress.ALL_LETTERS.toSet(),
+    hasPausedCatalogBuild: Boolean = false,
     cachedCount: Int,
     isCheckingAppUpdate: Boolean,
-    isSyncingDb: Boolean,
     isUpdatingAi: Boolean,
     appUpdateInfo: AppUpdateInfo? = null,
     appUpdateDownloadState: AppUpdateDownloadState = AppUpdateDownloadState.Idle,
@@ -132,7 +133,14 @@ fun SettingsDialog(
     onOpenInstallPermissionSettings: () -> Unit = {},
     onOpenReleasePage: (String) -> Unit = {},
     onDismissUpdateBanner: () -> Unit = {},
-    onSyncDbNow: (String) -> Unit,
+    onSetCrawlAllLetters: (Boolean) -> Unit = {},
+    onToggleCrawlLetter: (String) -> Unit = {},
+    onSelectAllCrawlLetters: () -> Unit = {},
+    onClearCrawlLetters: () -> Unit = {},
+    onStartBuildCatalog: () -> Unit = {},
+    onPauseBuildCatalog: () -> Unit = {},
+    onResumeBuildCatalog: () -> Unit = {},
+    onCancelBuildCatalog: () -> Unit = {},
     onUpdateAiNow: (AiProvider, String) -> Unit,
     onExportJson: () -> Unit,
     onImportJson: () -> Unit,
@@ -185,12 +193,9 @@ fun SettingsDialog(
     var fontScale by remember { mutableStateOf(initialSettings.fontScale) }
 
     var autoCheckAppUpdates by remember { mutableStateOf(initialSettings.autoCheckAppUpdates) }
-    var autoUpdateDatabase by remember { mutableStateOf(initialSettings.autoUpdateDatabase) }
     var autoUpdateAiModels by remember { mutableStateOf(initialSettings.autoUpdateAiModels) }
     var githubRepo by remember { mutableStateOf(initialSettings.githubRepo) }
     var githubRepoError by remember { mutableStateOf<String?>(null) }
-    var remoteCatalogUrl by remember { mutableStateOf(initialSettings.remoteCatalogUrl) }
-    var remoteCatalogUrlError by remember { mutableStateOf<String?>(null) }
 
     var showPrices by remember { mutableStateOf(initialSettings.showPrices) }
     var showSafetyNotes by remember { mutableStateOf(initialSettings.showSafetyNotes) }
@@ -946,14 +951,6 @@ fun SettingsDialog(
                             testTag = "settings_auto_app_update_switch",
                         )
 
-                        SettingSwitchRow(
-                            title = strings.settingsAutoDbUpdate,
-                            subtitle = "${strings.settingsAutoDbUpdateDesc} (${syncMetadata.remoteDbVersion})",
-                            checked = autoUpdateDatabase,
-                            onCheckedChange = { autoUpdateDatabase = it },
-                            testTag = "settings_auto_db_update_switch",
-                        )
-
                         VerifiedDatabaseInfoCard(
                             report = verificationReport,
                             catalogStats = catalogStats,
@@ -965,6 +962,24 @@ fun SettingsDialog(
                             activeProviderName = selectedProvider.displayName,
                             isVerifying = isVerifyingDatabases,
                             onVerifyAll = onVerifyOfflineDb,
+                        )
+
+                        OfflineCatalogBuilderCard(
+                            language = language,
+                            roomCatalogCount = roomCatalogCount,
+                            progress = catalogBuildProgress,
+                            crawlAllLetters = crawlAllLetters,
+                            selectedLetters = selectedCrawlLetters,
+                            hasPausedBuild = hasPausedCatalogBuild,
+                            onSetCrawlAllLetters = onSetCrawlAllLetters,
+                            onToggleLetter = onToggleCrawlLetter,
+                            onSelectAllLetters = onSelectAllCrawlLetters,
+                            onClearLetters = onClearCrawlLetters,
+                            onStartBuild = onStartBuildCatalog,
+                            onPauseBuild = onPauseBuildCatalog,
+                            onResumeBuild = onResumeBuildCatalog,
+                            onCancelBuild = onCancelBuildCatalog,
+                            primaryButtonTag = "settings_build_catalog_button",
                         )
 
                         SettingSwitchRow(
@@ -995,161 +1010,43 @@ fun SettingsDialog(
                                 .testTag("settings_github_repo_input"),
                         )
 
-                        OutlinedTextField(
-                            value = remoteCatalogUrl,
-                            onValueChange = {
-                                remoteCatalogUrl = it
-                                remoteCatalogUrlError = null
-                            },
-                            label = { Text("Remote Catalog JSON URL (HTTPS)") },
-                            placeholder = { Text(DEFAULT_REMOTE_CATALOG_URL) },
-                            isError = remoteCatalogUrlError != null,
-                            supportingText = {
-                                val err = remoteCatalogUrlError
-                                if (err != null) {
-                                    Text(err)
+                        OutlinedButton(
+                            onClick = {
+                                val trimmedRepo = githubRepo.trim()
+                                if (!GITHUB_REPO_REGEX.matches(trimmedRepo)) {
+                                    githubRepoError = strings.settingsGithubRepoError
                                 } else {
-                                    val syncTs = maxOf(syncMetadata.lastFullCatalogSyncAt, syncMetadata.lastDbUpdateCheckAt)
-                                    val syncLabel = if (syncTs > 0L) {
-                                        val formatted = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.US).format(Date(syncTs))
-                                        "${strings.dbVerify.lastSyncedPrefix} $formatted"
-                                    } else {
-                                        "${strings.dbVerify.lastSyncedPrefix} ${strings.dbVerify.notSyncedYet}"
-                                    }
-                                    Text("$roomCatalogCount synced medicines • $syncLabel")
+                                    githubRepoError = null
+                                    onCheckAppUpdateNow(trimmedRepo)
                                 }
                             },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = JetBrainsMonoFamily,
-                            ),
+                            enabled = !isCheckingAppUpdate,
                             shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("settings_remote_catalog_url_input"),
-                        )
-
-                        if (catalogSyncProgress != null && isSyncingDb) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("settings_catalog_sync_progress"),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                if (catalogSyncProgress.expectedTotal > 0) {
-                                    val fraction = (catalogSyncProgress.syncedCount.toFloat() / catalogSyncProgress.expectedTotal.toFloat()).coerceIn(0f, 1f)
-                                    LinearProgressIndicator(
-                                        progress = { fraction },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    Text(
-                                        text = "Syncing catalog… ${catalogSyncProgress.syncedCount} / ${catalogSyncProgress.expectedTotal}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                } else {
-                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                                    Text(
-                                        text = if (catalogSyncProgress.syncedCount > 0) {
-                                            "Syncing catalog… ${catalogSyncProgress.syncedCount} medicines"
-                                        } else {
-                                            "Downloading latest Bangladesh medicine catalog..."
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_check_app_update_button"),
                         ) {
-                            OutlinedButton(
-                                onClick = {
-                                    val trimmedRepo = githubRepo.trim()
-                                    if (!GITHUB_REPO_REGEX.matches(trimmedRepo)) {
-                                        githubRepoError = strings.settingsGithubRepoError
-                                    } else {
-                                        githubRepoError = null
-                                        onCheckAppUpdateNow(trimmedRepo)
-                                    }
-                                },
-                                enabled = !isCheckingAppUpdate,
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("settings_check_app_update_button"),
-                            ) {
-                                if (isCheckingAppUpdate) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(14.dp),
-                                        strokeWidth = 2.dp,
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.SystemUpdate,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                }
-                                Text(
-                                    text = strings.settingsCheckAppUpdateNow,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                            if (isCheckingAppUpdate) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
                                 )
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    val trimmedRepo = githubRepo.trim()
-                                    val trimmedUrl = remoteCatalogUrl.trim()
-                                    val repoInvalid = !GITHUB_REPO_REGEX.matches(trimmedRepo)
-                                    val urlInvalid = trimmedUrl.isNotEmpty() && !trimmedUrl.startsWith("https://", ignoreCase = true)
-                                    if (repoInvalid) {
-                                        githubRepoError = strings.settingsGithubRepoError
-                                    }
-                                    if (urlInvalid) {
-                                        remoteCatalogUrlError = "URL must start with https://"
-                                    }
-                                    if (!repoInvalid && !urlInvalid) {
-                                        githubRepoError = null
-                                        remoteCatalogUrlError = null
-                                        onSyncDbNow(trimmedRepo)
-                                    }
-                                },
-                                enabled = !isSyncingDb,
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("settings_sync_db_button"),
-                            ) {
-                                if (isSyncingDb) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(14.dp),
-                                        strokeWidth = 2.dp,
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Storage,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                }
-                                Text(
-                                    text = strings.dbVerify.syncDbNowButton,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                Spacer(modifier = Modifier.width(6.dp))
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
                                 )
+                                Spacer(modifier = Modifier.width(6.dp))
                             }
+                            Text(
+                                text = strings.settingsCheckAppUpdateNow,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
 
@@ -1353,12 +1250,6 @@ fun SettingsDialog(
                             if (hasCustomError || hasRepoError) {
                                 return@Button
                             }
-                            val trimmedUrl = remoteCatalogUrl.trim()
-                            val hasUrlError = trimmedUrl.isNotEmpty() && !trimmedUrl.startsWith("https://", ignoreCase = true)
-                            if (hasUrlError) {
-                                remoteCatalogUrlError = "URL must start with https://"
-                                return@Button
-                            }
                             val trimmedKeys = providerKeys.mapValues { it.value.trim() }
                             val trimmedCustomIds = providerCustomIds.mapValues { it.value.trim() }
                             onSave(
@@ -1371,10 +1262,9 @@ fun SettingsDialog(
                                     themeMode = themeMode,
                                     language = language,
                                     autoCheckAppUpdates = autoCheckAppUpdates,
-                                    autoUpdateDatabase = autoUpdateDatabase,
+                                    autoUpdateDatabase = false,
                                     autoUpdateAiModels = autoUpdateAiModels,
                                     githubRepo = trimmedRepo.ifBlank { "abidursaim/MediDesk-BD" },
-                                    remoteCatalogUrl = trimmedUrl.ifBlank { DEFAULT_REMOTE_CATALOG_URL },
                                     showPrices = showPrices,
                                     showSafetyNotes = showSafetyNotes,
                                     saveHistory = saveHistory,

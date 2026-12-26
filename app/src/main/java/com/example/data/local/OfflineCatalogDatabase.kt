@@ -18,7 +18,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -68,11 +67,8 @@ data class DatabaseVerificationReport(
 }
 
 /**
- * Fast read-only SQLite engine backed by pre-built assets/medidesk_catalog.db
- * Merged from public Bangladeshi medicine datasets:
- *  - MedEx CSV (Mahadih534/all-Bangladeshi-medicines)
- *  - DGDA Allopathic JSON (sabsar42/Bangladesh-Medicine-Data-Analysis)
- *  - WSAyan/medicinedb clinical generic monographs (MIT License)
+ * Optional SQLite catalog engine for a remotely downloaded full medicine database package.
+ * The app ships with no bundled internal database so users always pull the latest data on first launch.
  */
 class OfflineCatalogDatabase(private val context: Context) {
 
@@ -84,39 +80,27 @@ class OfflineCatalogDatabase(private val context: Context) {
     @Volatile
     private var cachedCompanies: List<CompanySummary>? = null
 
+    fun hasInstalledCatalog(): Boolean {
+        val dbFile = context.getDatabasePath(DB_NAME)
+        return dbFile.exists() && dbFile.length() > 0L
+    }
+
     suspend fun ensureReady(): SQLiteDatabase? = withContext(Dispatchers.IO) {
         database?.takeIf { it.isOpen }?.let { return@withContext it }
         mutex.withLock {
             database?.takeIf { it.isOpen }?.let { return@withLock it }
             val dbFile = context.getDatabasePath(DB_NAME)
+            if (!dbFile.exists() || dbFile.length() < 4096L) {
+                return@withLock null
+            }
+
+            val opened = openWritableWithFallback(dbFile) ?: return@withLock null
+            if (!opened.isReadOnly) {
+                ensureLiveSyncColumns(opened)
+            }
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val installedVersion = prefs.getInt(KEY_VERSION, 0)
-
-            val needsCopy = !dbFile.exists() ||
-                dbFile.length() < 1_000_000L ||
-                installedVersion < CATALOG_VERSION
-
-            if (needsCopy) {
-                val copied = copyAssetToDatabase(dbFile)
-                if (!copied) return@withLock null
-            }
-
-            val opened = openWritableWithFallback(dbFile) ?: run {
-                // Retry once by re-copying in case the local copy was corrupted
-                if (!needsCopy && copyAssetToDatabase(dbFile)) {
-                    openWritableWithFallback(dbFile)
-                } else {
-                    null
-                }
-            }
-
-            if (opened != null) {
-                if (!opened.isReadOnly) {
-                    ensureLiveSyncColumns(opened)
-                }
-                prefs.edit { putInt(KEY_VERSION, CATALOG_VERSION) }
-                database = opened
-            }
+            prefs.edit { putInt(KEY_VERSION, CATALOG_VERSION) }
+            database = opened
             opened
         }
     }
@@ -172,33 +156,6 @@ class OfflineCatalogDatabase(private val context: Context) {
         }
         return cols
     }
-
-    private fun copyAssetToDatabase(target: File): Boolean = runCatching {
-        target.parentFile?.mkdirs()
-        val tempFile = File(target.parentFile, "$DB_NAME.tmp")
-        if (tempFile.exists()) tempFile.delete()
-        context.assets.open(ASSET_NAME).use { input ->
-            FileOutputStream(tempFile).use { output ->
-                val buffer = ByteArray(64 * 1024)
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read <= 0) break
-                    output.write(buffer, 0, read)
-                }
-                output.flush()
-            }
-        }
-        if (target.exists() && !target.delete()) {
-            tempFile.delete()
-            return@runCatching false
-        }
-        val renamed = tempFile.renameTo(target)
-        if (!renamed || !target.exists() || target.length() < 1_000_000L) {
-            tempFile.delete()
-            return@runCatching false
-        }
-        true
-    }.getOrDefault(false)
 
     suspend fun getStats(): CatalogStats = withContext(Dispatchers.IO) {
         val db = ensureReady() ?: return@withContext CatalogStats()
@@ -566,18 +523,15 @@ class OfflineCatalogDatabase(private val context: Context) {
             }.getOrDefault(false)
             if (!copiedOk) {
                 stagedFile.delete()
-                copyAssetToDatabase(target)
                 return@withLock false
             }
             if (target.exists() && !target.delete()) {
                 stagedFile.delete()
-                copyAssetToDatabase(target)
                 return@withLock false
             }
             val swapped = stagedFile.renameTo(target)
             if (!swapped) {
                 stagedFile.delete()
-                copyAssetToDatabase(target)
                 return@withLock false
             }
             val reopened = openWritableWithFallback(target)
@@ -1466,12 +1420,11 @@ class OfflineCatalogDatabase(private val context: Context) {
     )
 
     companion object {
-        private const val ASSET_NAME = "medidesk_catalog.db"
         private const val DB_NAME = "medidesk_catalog.db"
         private const val PREFS_NAME = "medidesk_catalog_prefs"
         private const val KEY_VERSION = "catalog_db_version"
         private const val CATALOG_VERSION = 1
-        const val OFFLINE_CATALOG_LABEL = "Offline DB (DGDA + MedEx)"
+        const val OFFLINE_CATALOG_LABEL = "Remote Synced DB"
         const val LIVE_SYNCED_CATALOG_LABEL = "MedEx BD Live"
     }
 }

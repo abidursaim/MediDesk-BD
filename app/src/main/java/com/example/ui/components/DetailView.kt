@@ -48,6 +48,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -106,6 +107,7 @@ fun MedicineDetailView(
     detailState: DetailUiState,
     isRefreshing: Boolean,
     isRefreshingOnline: Boolean = false,
+    isFetchingOnlineAlternatives: Boolean = false,
     isLoadingClinicalGuide: Boolean = false,
     clinicalGuide: AiClinicalGuidePayload? = null,
     hasApiKey: Boolean,
@@ -115,6 +117,7 @@ fun MedicineDetailView(
     onAlternativeFilterChange: (String) -> Unit,
     onSelectAlternative: (AlternativeBrand) -> Unit,
     onShowAlternativeBrands: (String, String) -> Unit = { _, _ -> },
+    onFetchAllOnlineAlternatives: () -> Unit = {},
     onRequestClinicalGuide: (Boolean) -> Unit = {},
     onToggleBookmark: (CachedMedicineRecord) -> Unit,
     onRefreshFromAi: () -> Unit,
@@ -813,6 +816,41 @@ fun MedicineDetailView(
                                             .fillMaxWidth()
                                             .testTag("alternative_filter_input"),
                                     )
+                                }
+
+                                if (detail.genericName.isNotBlank()) {
+                                    FilledTonalButton(
+                                        onClick = onFetchAllOnlineAlternatives,
+                                        enabled = !isFetchingOnlineAlternatives,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("fetch_all_online_alternatives_button"),
+                                    ) {
+                                        if (isFetchingOnlineAlternatives) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Public,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(17.dp),
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = if (strings.language == AppLanguage.BN) {
+                                                "অনলাইন থেকে সব বিকল্প ব্র্যান্ড আনুন"
+                                            } else {
+                                                "Fetch All Online Alternatives"
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                         }

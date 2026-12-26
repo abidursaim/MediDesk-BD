@@ -25,11 +25,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
@@ -37,6 +37,8 @@ import androidx.compose.material.icons.rounded.LocalPharmacy
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Medication
 import androidx.compose.material.icons.rounded.OfflinePin
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Science
@@ -51,6 +53,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -90,7 +93,7 @@ import com.example.data.model.CompanySummary
 import com.example.data.model.ReleaseApkAsset
 import com.example.data.model.SearchMode
 import com.example.data.model.VariantSuggestion
-import com.example.data.remote.CatalogSyncProgress
+import com.example.data.remote.CatalogBuildProgress
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.i18n.MedicineBnLocalizer
 import com.example.ui.theme.BookmarkGold
@@ -164,14 +167,17 @@ fun SearchHeaderAndResults(
     appUpdateInfo: AppUpdateInfo?,
     appUpdateDownloadState: AppUpdateDownloadState,
     isSyncingDb: Boolean,
-    isDownloadingInitialCatalog: Boolean = false,
-    catalogSyncProgress: CatalogSyncProgress? = null,
+    roomCatalogCount: Int = 0,
+    catalogBuildProgress: CatalogBuildProgress = CatalogBuildProgress(),
     showQuickAccessStrip: Boolean,
     onSelectDashboardAction: (SearchMode) -> Unit,
     onOpenChatbot: () -> Unit,
     onQueryChange: (String) -> Unit,
     onSubmitSearch: (String?, Boolean) -> Unit,
     onSearchLiveMarketPrice: (String) -> Unit = {},
+    onOpenCatalogBuilder: () -> Unit = {},
+    onPauseBuildCatalog: () -> Unit = {},
+    onResumeBuildCatalog: () -> Unit = {},
     onClearSearch: () -> Unit,
     onSelectVariant: (VariantSuggestion) -> Unit,
     onSelectCompany: (CompanySummary) -> Unit,
@@ -236,14 +242,15 @@ fun SearchHeaderAndResults(
             )
         }
 
-        if (isDownloadingInitialCatalog) {
+        if (catalogBuildProgress.isRunning || catalogBuildProgress.isPaused) {
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                 shape = RoundedCornerShape(16.dp),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                onClick = onOpenCatalogBuilder,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("initial_catalog_download_banner"),
+                    .testTag("dashboard_catalog_build_banner"),
             ) {
                 Column(
                     modifier = Modifier
@@ -256,40 +263,51 @@ fun SearchHeaderAndResults(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Download,
+                            imageVector = Icons.Rounded.Build,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
-                            text = "Downloading latest Bangladesh medicine catalog...",
+                            text = catalogBuildProgress.counterLabel,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.weight(1f),
                         )
+                        if (catalogBuildProgress.isRunning) {
+                            IconButton(
+                                onClick = onPauseBuildCatalog,
+                                modifier = Modifier.testTag("banner_pause_build_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Pause,
+                                    contentDescription = "Pause catalog build",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        } else if (catalogBuildProgress.isPaused) {
+                            IconButton(
+                                onClick = onResumeBuildCatalog,
+                                modifier = Modifier.testTag("banner_resume_build_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "Resume catalog build",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
                     }
-                    val progress = catalogSyncProgress
-                    if (progress != null && progress.expectedTotal > 0) {
-                        LinearProgressIndicator(
-                            progress = { (progress.syncedCount.toFloat() / progress.expectedTotal.toFloat()).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Text(
-                            text = "${progress.syncedCount} / ${progress.expectedTotal} medicines • You can search live anytime",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                        )
-                    } else {
+                    if (catalogBuildProgress.isRunning &&
+                        catalogBuildProgress.pagesScanned == 0 &&
+                        catalogBuildProgress.savedCount == 0
+                    ) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        Text(
-                            text = if (progress != null && progress.syncedCount > 0) {
-                                "${progress.syncedCount} medicines synced • You can search live anytime"
-                            } else {
-                                "Preparing offline index • You can search live anytime"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                    } else {
+                        LinearProgressIndicator(
+                            progress = { catalogBuildProgress.fraction },
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
@@ -613,6 +631,98 @@ fun SearchHeaderAndResults(
 
         // Dashboard Home (Big Action Buttons, NO medicine index directory!)
         if (!isSearching) {
+            if (!catalogStats.isReady && roomCatalogCount == 0 && !catalogBuildProgress.isRunning) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("empty_db_onboarding_card"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Build,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = if (strings.language == AppLanguage.BN) {
+                                    "এখনও কোনো অফলাইন ডেটাবেস ডাউনলোড করা হয়নি"
+                                } else {
+                                    "No Local Medicine Database Yet"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Text(
+                            text = if (strings.language == AppLanguage.BN) {
+                                "MediDesk কোনো পুরোনো ডেটা নিয়ে আসে না। সরাসরি আপনার ফোন থেকে অফলাইন ডেটাবেস তৈরি করুন অথবা এখনই অনলাইনে লাইভ খুঁজুন।"
+                            } else {
+                                "MediDesk ships with 0 bundled records so prices never go stale. Build your offline database directly on your phone or search live right now."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Button(
+                            onClick = onOpenCatalogBuilder,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("empty_db_build_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Build,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (strings.language == AppLanguage.BN) {
+                                    "অফলাইন ডেটাবেস তৈরি / আপডেট করুন"
+                                } else {
+                                    "Build / Update Offline Database"
+                                },
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { onSelectDashboardAction(SearchMode.BRAND) },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("empty_db_live_search_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Public,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (strings.language == AppLanguage.BN) {
+                                    "এখনই অনলাইনে লাইভ খুঁজুন"
+                                } else {
+                                    "Search Online Live Right Now"
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
             DashboardBigActionGrid(
                 companyCount = catalogStats.companyCount,
                 hasAiEnabled = settings.hasApiKey,
@@ -828,7 +938,13 @@ fun SearchHeaderAndResults(
                                         modifier = Modifier.size(18.dp),
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Search Live Market Price")
+                                    Text(
+                                        if (strings.language == AppLanguage.BN) {
+                                            "অনলাইনে লাইভ খুঁজুন (BD মার্কেট)"
+                                        } else {
+                                            "Search Online (Live BD Market)"
+                                        },
+                                    )
                                 }
                             }
                         }
@@ -885,30 +1001,76 @@ fun SearchHeaderAndResults(
                                     }
                                 }
                             }
+                            OutlinedButton(
+                                onClick = { onSearchLiveMarketPrice(result.query) },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("search_online_live_bd_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Public,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    if (strings.language == AppLanguage.BN) {
+                                        "অনলাইনে লাইভ খুঁজুন (BD মার্কেট)"
+                                    } else {
+                                        "Search Online (Live BD Market)"
+                                    },
+                                )
+                            }
                         }
                     } else {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(18.dp),
-                            border = BorderStroke(1.dp, semantic.cardBorder),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column {
-                                result.variants.forEachIndexed { index, variant ->
-                                    VariantRow(
-                                        variant = variant,
-                                        sortByGeneric = false,
-                                        showPrices = settings.showPrices,
-                                        onClick = { onSelectVariant(variant) },
-                                        index = index,
-                                    )
-                                    if (index < result.variants.lastIndex) {
-                                        HorizontalDivider(
-                                            color = semantic.subtleDivider,
-                                            modifier = Modifier.padding(horizontal = 16.dp),
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(18.dp),
+                                border = BorderStroke(1.dp, semantic.cardBorder),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column {
+                                    result.variants.forEachIndexed { index, variant ->
+                                        VariantRow(
+                                            variant = variant,
+                                            sortByGeneric = false,
+                                            showPrices = settings.showPrices,
+                                            onClick = { onSelectVariant(variant) },
+                                            index = index,
                                         )
+                                        if (index < result.variants.lastIndex) {
+                                            HorizontalDivider(
+                                                color = semantic.subtleDivider,
+                                                modifier = Modifier.padding(horizontal = 16.dp),
+                                            )
+                                        }
                                     }
                                 }
+                            }
+                            OutlinedButton(
+                                onClick = { onSearchLiveMarketPrice(result.query) },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("search_online_live_bd_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Public,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    if (strings.language == AppLanguage.BN) {
+                                        "অনলাইনে লাইভ খুঁজুন (BD মার্কেট)"
+                                    } else {
+                                        "Search Online (Live BD Market)"
+                                    },
+                                )
                             }
                         }
                     }
