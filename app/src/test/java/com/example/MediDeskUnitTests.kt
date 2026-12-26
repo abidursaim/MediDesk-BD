@@ -12,6 +12,7 @@ import com.example.data.model.UpdateConflictReason
 import com.example.data.model.VariantSuggestion
 import com.example.data.remote.ApkUpdateManager
 import com.example.data.remote.AppUpdaterClient
+import com.example.data.remote.LiveMedicineCatalogClient
 import com.example.data.remote.MedExHtmlParser
 import com.example.data.remote.OpenRouterClient
 import com.example.data.remote.PackageArchiveSummary
@@ -576,6 +577,115 @@ class MediDeskUnitTests {
         assertEquals("perplexity/sonar", client.resolveOpenRouterOnlineModel("perplexity/sonar"))
         assertEquals("openai/gpt-4o-mini:online", client.resolveOpenRouterOnlineModel("openai/gpt-4o-mini"))
         assertEquals("google/gemini-2.5-flash:online", client.resolveOpenRouterOnlineModel("google/gemini-2.5-flash:online"))
+    }
+
+    @Test
+    fun `medex search parser extracts all rows even with nested divs`() {
+        val html = """
+            <div class="search-result-row">
+              <div class="row-inner">
+                <a href="https://medex.com.bd/brands/100/napa-extend-665-mg-xr-tablet">Napa Extend 665 mg XR Tablet</a>
+                <div class="meta"><span>Paracetamol</span></div>
+              </div>
+              <div class="company">Beximco Pharmaceuticals PLC</div>
+            </div>
+            <div class="search-result-row">
+              <div class="row-inner">
+                <a href="https://medex.com.bd/brands/101/napa-500-mg-tablet">Napa 500 mg Tablet</a>
+                <div class="meta"><span>Paracetamol</span></div>
+              </div>
+              <div class="company">Beximco Pharmaceuticals PLC</div>
+            </div>
+            <div class="search-result-row">
+              <div class="row-inner">
+                <a href="https://medex.com.bd/brands/22639/xyflo-10-mg-tablet">Xyflo 10 mg (Tablet)</a>
+                <div class="meta"><span>Montelukast Sodium</span></div>
+              </div>
+              <div class="company">Radiant Pharmaceuticals Ltd.</div>
+            </div>
+        """.trimIndent()
+
+        val parsed = MedExHtmlParser.parseSearchResults(html)
+        assertEquals(3, parsed.brands.size)
+        assertEquals("Napa Extend", parsed.brands[0].brandName)
+        assertEquals("Napa", parsed.brands[1].brandName)
+        assertEquals("Xyflo", parsed.brands[2].brandName)
+        assertEquals("10 mg", parsed.brands[2].strength)
+        assertEquals("Tablet", parsed.brands[2].dosageForm)
+    }
+
+    @Test
+    fun `strict medicine matcher prevents shifting to prefix or different strength brands`() {
+        val napa500 = VariantSuggestion(
+            brandName = "Napa",
+            genericName = "Paracetamol",
+            strength = "500 mg",
+            dosageForm = "Tablet",
+            manufacturer = "Beximco Pharmaceuticals PLC",
+        )
+        assertFalse(LiveMedicineCatalogClient.isSameMedicineMatch(napa500, "Napa Extend", "500 mg", "Tablet"))
+        assertFalse(LiveMedicineCatalogClient.isSameMedicineMatch(napa500, "Napa", "665 mg", "Tablet"))
+        assertFalse(LiveMedicineCatalogClient.isSameMedicineMatch(napa500, "Napa", "500 mg", "Syrup"))
+        assertTrue(LiveMedicineCatalogClient.isSameMedicineMatch(napa500, "Napa", "500 mg", "Tablet"))
+
+        val xyflo10 = VariantSuggestion(
+            brandName = "Xyflo",
+            genericName = "Montelukast Sodium",
+            strength = "10 mg",
+            dosageForm = "Tablet",
+            manufacturer = "Radiant Pharmaceuticals Ltd.",
+        )
+        assertFalse(LiveMedicineCatalogClient.isSameMedicineMatch(xyflo10, "Monas", "10 mg", "Tablet"))
+        assertFalse(LiveMedicineCatalogClient.isSameMedicineMatch(xyflo10, "Xyflo Plus", "10 mg", "Tablet"))
+        assertFalse(LiveMedicineCatalogClient.isSameMedicineMatch(xyflo10, "Xyflo", "5 mg", "Tablet"))
+        assertTrue(LiveMedicineCatalogClient.isSameMedicineMatch(xyflo10, "Xyflo", "10 mg", "Tablet"))
+
+        val html = """
+            <div class="search-result-row">
+              <a href="https://medex.com.bd/brands/1/ziflo-plus-10-mg-tablet">Ziflo Plus 10 mg Tablet</a>
+            </div>
+            <div class="search-result-row">
+              <a href="https://medex.com.bd/brands/2/monas-10-mg-tablet">Monas 10 mg Tablet</a>
+            </div>
+        """.trimIndent()
+        val hits = MedExHtmlParser.parseSearchResults(html).brands
+        val ziflo = VariantSuggestion(
+            brandName = "Ziflo",
+            genericName = "Montelukast Sodium",
+            strength = "10 mg",
+            dosageForm = "Tablet",
+        )
+        assertNull(LiveMedicineCatalogClient().selectBestSearchHit(hits, ziflo))
+    }
+
+    @Test
+    fun `medex search parser handles trailing inline and suffix dosage forms`() {
+        val html = """
+            <a href="https://medex.com.bd/brands/10/xyflo-10-mg-tablet">Xyflo 10 mg (Tablet)</a>
+            <a href="https://medex.com.bd/brands/11/xyflo-10-mg-tablet">Xyflo (Tablet) 10 mg</a>
+            <a href="https://medex.com.bd/brands/12/xyflo-10-mg-tablet">Xyflo 10 mg Tablet</a>
+        """.trimIndent()
+        val parsed = MedExHtmlParser.parseSearchResults(html)
+        assertEquals(3, parsed.brands.size)
+        parsed.brands.forEach { hit ->
+            assertEquals("Xyflo", hit.brandName)
+            assertEquals("10 mg", hit.strength)
+            assertEquals("Tablet", hit.dosageForm)
+        }
+    }
+
+    @Test
+    fun `price freshness formatter renders Manual Verified source label`() {
+        val now = 1_798_243_200_000L
+        val badge = PriceFreshnessFormatter.formatBadge(
+            lastUpdatedMillis = now - 60_000L,
+            priceSource = "Manual Verified",
+            isOfflineFallback = false,
+            dbVerify = EnglishStrings.dbVerify,
+            nowMillis = now,
+        )
+        assertTrue(badge.contains("Manual Verified"))
+        assertTrue(badge.contains(EnglishStrings.dbVerify.verifiedToday))
     }
 }
 

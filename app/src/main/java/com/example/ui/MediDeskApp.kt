@@ -409,6 +409,9 @@ fun MediDeskApp(
                                             onToggleBookmark = { viewModel.toggleBookmark(it) },
                                             onRefreshFromAi = { viewModel.refreshCurrentDetail() },
                                             onRefreshLiveOnline = { viewModel.refreshCurrentDetailOnline() },
+                                            onUpdatePrice = { unit, strip, pack ->
+                                                viewModel.updateCurrentMedicinePrice(unit, strip, pack)
+                                            },
                                             onOpenSourceUrl = openReleasePage,
                                             onOpenSettings = { viewModel.openSettings() },
                                             modifier = Modifier

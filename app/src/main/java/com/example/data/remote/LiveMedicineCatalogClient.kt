@@ -124,9 +124,17 @@ class LiveMedicineCatalogClient(
         variant: VariantSuggestion,
     ): LiveFetchResult<LiveMedicineFetchBundle> = withContext(Dispatchers.IO) {
         val searchQueries = listOfNotNull(
-            listOf(variant.brandName, variant.strength).filter { it.isNotBlank() }.joinToString(" ").trim().takeIf { it.length >= 2 },
+            listOf(variant.brandName, variant.strength, variant.dosageForm)
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+                .trim()
+                .takeIf { it.length >= 2 },
+            listOf(variant.brandName, variant.strength)
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+                .trim()
+                .takeIf { it.length >= 2 },
             variant.brandName.trim().takeIf { it.length >= 2 },
-            variant.genericName.trim().takeIf { it.length >= 2 },
         ).distinct()
 
         var bestBrandUrl: String? = null
@@ -139,8 +147,11 @@ class LiveMedicineCatalogClient(
                 bestBrandUrl = matched.url
                 break
             }
-            if (fallbackGenericUrl == null) {
-                fallbackGenericUrl = results.genericUrls.firstOrNull()?.first
+            if (fallbackGenericUrl == null && variant.genericName.isNotBlank()) {
+                fallbackGenericUrl = results.genericUrls.firstOrNull { (_, gName) ->
+                    normalizeBrandToken(gName) == normalizeBrandToken(variant.genericName) ||
+                        gName.contains(variant.genericName, ignoreCase = true)
+                }?.first
             }
         }
 
@@ -154,13 +165,26 @@ class LiveMedicineCatalogClient(
 
         val targetUrl = bestBrandUrl
             ?: return@withContext LiveFetchResult.Failure(
-                "No live listing matched ${variant.brandName} online.",
+                "No exact live listing matched ${variant.brandName} ${variant.strength}.",
             )
 
         val brandHtml = fetchHtml(targetUrl)
             ?: return@withContext LiveFetchResult.Failure("Failed to download live brand details.")
         val brandPage = MedExHtmlParser.parseBrandDetailPage(brandHtml, targetUrl)
             ?: return@withContext LiveFetchResult.Failure("Could not parse live medicine page.")
+
+        // Guard: never replace the currently viewed medicine with a different brand/strength/form page.
+        if (!isSameMedicineMatch(
+                requested = variant,
+                candidateBrand = brandPage.brandName,
+                candidateStrength = brandPage.strength,
+                candidateForm = brandPage.dosageForm,
+            )
+        ) {
+            return@withContext LiveFetchResult.Failure(
+                "Live page (${brandPage.brandName} ${brandPage.strength}) did not match ${variant.brandName} ${variant.strength}.",
+            )
+        }
 
         val altUrl = brandPage.alternateBrandsUrl.ifBlank {
             brandPage.genericUrl.takeIf { it.isNotBlank() }?.let { "${it.trimEnd('/')}/brand-names" }.orEmpty()
@@ -319,49 +343,53 @@ class LiveMedicineCatalogClient(
     private fun encodeQuery(q: String): String =
         URLEncoder.encode(q, Charsets.UTF_8.name())
 
-    private fun selectBestSearchHit(
+    internal fun selectBestSearchHit(
         hits: List<LiveSearchBrandHit>,
         variant: VariantSuggestion,
     ): LiveSearchBrandHit? {
         if (hits.isEmpty()) return null
-        val bTarget = variant.brandName.trim().lowercase(Locale.ROOT)
-        val sTarget = variant.strength.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), "")
-        val fTarget = variant.dosageForm.trim().lowercase(Locale.ROOT)
+        val exactCandidates = hits.filter { hit ->
+            isSameMedicineMatch(
+                requested = variant,
+                candidateBrand = hit.brandName,
+                candidateStrength = hit.strength,
+                candidateForm = hit.dosageForm,
+            )
+        }
+        if (exactCandidates.isEmpty()) return null
 
-        return hits.maxByOrNull { hit ->
-            var score = 0
-            val hb = hit.brandName.trim().lowercase(Locale.ROOT)
-            val hs = hit.strength.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), "")
-            val hf = hit.dosageForm.trim().lowercase(Locale.ROOT)
+        val sTarget = normalizeStrengthToken(variant.strength)
+        val fTarget = normalizeFormToken(variant.dosageForm)
+        val mTarget = variant.manufacturer.trim().lowercase(Locale.ROOT)
 
-            if (hb == bTarget) score += 100
-            else if (hb.startsWith(bTarget) || bTarget.startsWith(hb)) score += 60
-            else if (hb.contains(bTarget)) score += 30
+        return exactCandidates.maxByOrNull { hit ->
+            var score = 100
+            val hs = normalizeStrengthToken(hit.strength)
+            val hf = normalizeFormToken(hit.dosageForm)
+            val hm = hit.manufacturer.trim().lowercase(Locale.ROOT)
 
-            if (sTarget.isNotEmpty() && hs == sTarget) score += 50
-            else if (sTarget.isNotEmpty() && (hs.contains(sTarget) || sTarget.contains(hs))) score += 25
-
-            if (fTarget.isNotEmpty() && hf == fTarget) score += 20
-            else if (fTarget.isNotEmpty() && (hf.contains(fTarget) || fTarget.contains(hf))) score += 10
-
+            if (sTarget.isNotEmpty() && hs == sTarget) score += 60
+            if (fTarget.isNotEmpty() && hf == fTarget) score += 35
+            if (mTarget.isNotEmpty() && hm.isNotEmpty()) {
+                val mPrefix = mTarget.split(" ").firstOrNull().orEmpty()
+                if (hm == mTarget) score += 30
+                else if (mPrefix.length >= 4 && hm.contains(mPrefix)) score += 18
+            }
             score
-        }?.takeIf { hit ->
-            val hb = hit.brandName.trim().lowercase(Locale.ROOT)
-            bTarget.isBlank() || hb.contains(bTarget) || bTarget.contains(hb)
         }
     }
 
-    private fun selectBestAlternateHit(
+    internal fun selectBestAlternateHit(
         rows: List<LiveAlternateBrandRow>,
         variant: VariantSuggestion,
     ): LiveAlternateBrandRow? {
-        val bTarget = variant.brandName.trim().lowercase(Locale.ROOT)
-        val sTarget = variant.strength.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), "")
-        return rows.firstOrNull {
-            it.brandName.equals(variant.brandName, ignoreCase = true) &&
-                (sTarget.isEmpty() || it.strength.lowercase(Locale.ROOT).replace(Regex("\\s+"), "") == sTarget)
-        } ?: rows.firstOrNull {
-            it.brandName.trim().lowercase(Locale.ROOT) == bTarget
+        return rows.firstOrNull { row ->
+            isSameMedicineMatch(
+                requested = variant,
+                candidateBrand = row.brandName,
+                candidateStrength = row.strength,
+                candidateForm = row.dosageForm,
+            )
         }
     }
 
@@ -420,6 +448,65 @@ class LiveMedicineCatalogClient(
         private const val MEDEX_BASE = "https://medex.com.bd"
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
+
+        internal fun normalizeBrandToken(raw: String): String =
+            raw.trim()
+                .lowercase(Locale.ROOT)
+                .replace(Regex("""[^a-z0-9+]+"""), " ")
+                .trim()
+
+        internal fun normalizeStrengthToken(raw: String): String =
+            raw.trim()
+                .lowercase(Locale.ROOT)
+                .replace(Regex("""\s+"""), "")
+                .replace("gm", "g")
+
+        internal fun normalizeFormToken(raw: String): String {
+            val clean = raw.trim().lowercase(Locale.ROOT)
+            return when {
+                clean.contains("tablet") || clean == "tab" -> "tablet"
+                clean.contains("capsule") || clean == "cap" -> "capsule"
+                clean.contains("syrup") || clean == "syp" -> "syrup"
+                clean.contains("suspension") || clean == "susp" -> "suspension"
+                clean.contains("injection") || clean == "inj" -> "injection"
+                clean.contains("drop") -> "drops"
+                clean.contains("cream") -> "cream"
+                clean.contains("ointment") || clean == "oint" -> "ointment"
+                clean.contains("gel") -> "gel"
+                clean.contains("inhaler") -> "inhaler"
+                clean.contains("suppository") -> "suppository"
+                else -> clean
+            }
+        }
+
+        internal fun isSameMedicineMatch(
+            requested: VariantSuggestion,
+            candidateBrand: String,
+            candidateStrength: String,
+            candidateForm: String,
+        ): Boolean {
+            val reqBrand = normalizeBrandToken(requested.brandName)
+            val candBrand = normalizeBrandToken(candidateBrand)
+            if (reqBrand.isEmpty() || candBrand.isEmpty()) return false
+            if (reqBrand != candBrand) return false
+
+            val reqStr = normalizeStrengthToken(requested.strength)
+            val candStr = normalizeStrengthToken(candidateStrength)
+            if (reqStr.isNotEmpty() && candStr.isNotEmpty() && reqStr != candStr) {
+                return false
+            }
+
+            val reqForm = normalizeFormToken(requested.dosageForm)
+            val candForm = normalizeFormToken(candidateForm)
+            if (reqForm.isNotEmpty() && candForm.isNotEmpty() &&
+                reqForm != candForm &&
+                !candForm.contains(reqForm) &&
+                !reqForm.contains(candForm)
+            ) {
+                return false
+            }
+            return true
+        }
 
         val PRIORITY_COUNTER_GENERICS = listOf(
             "Montelukast",
@@ -505,14 +592,19 @@ object MedExHtmlParser {
         val brands = ArrayList<LiveSearchBrandHit>()
         val generics = LinkedHashMap<String, String>()
 
-        val rowMatches = searchRowRegex.findAll(html).toList()
-        val blocks = if (rowMatches.isNotEmpty()) {
-            rowMatches.map { it.value }
+        val rowStartRegex = Regex("""<div[^>]*class="[^"]*search-result-row[^"]*"[^>]*>""", RegexOption.IGNORE_CASE)
+        val rowStarts = rowStartRegex.findAll(html).map { it.range.first }.toList()
+        val blocks = if (rowStarts.isNotEmpty()) {
+            rowStarts.mapIndexed { idx, start ->
+                val end = rowStarts.getOrElse(idx + 1) { html.length }
+                html.substring(start, end)
+            }
         } else {
-            listOf(html)
+            emptyList()
         }
 
-        for (block in blocks) {
+        val scanBlocks = blocks.ifEmpty { emptyList() }
+        for (block in scanBlocks) {
             val gMatch = genericLinkRegex.find(block)
             if (gMatch != null) {
                 val gUrl = gMatch.groupValues[1].trim()
@@ -522,29 +614,51 @@ object MedExHtmlParser {
                 }
             }
 
-            val bMatch = brandLinkRegex.find(block) ?: continue
-            val bUrl = bMatch.groupValues[1].trim()
-            val titleRaw = stripTags(bMatch.groupValues[2])
-            val pText = Regex("""<p[^>]*>(.*?)</p>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-                .find(block)?.groupValues?.get(1)?.let(::stripTags).orEmpty()
+            brandLinkRegex.findAll(block).forEach { bMatch ->
+                val bUrl = bMatch.groupValues[1].trim()
+                val titleRaw = stripTags(bMatch.groupValues[2])
+                val pText = Regex("""<p[^>]*>(.*?)</p>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                    .find(block)?.groupValues?.get(1)?.let(::stripTags).orEmpty()
 
-            val (parsedName, parsedStrength, parsedForm) = parseBrandHeadline(titleRaw)
-            val genericInItalics = Regex("""<i>\(([^)]+)\)</i>""", RegexOption.IGNORE_CASE)
-                .find(block)?.groupValues?.get(1)?.let(::stripTags).orEmpty()
-            val company = Regex("""manufactured by\s+(.+?)\.?$""", RegexOption.IGNORE_CASE)
-                .find(pText)?.groupValues?.get(1)?.trim().orEmpty()
+                val (parsedName, parsedStrength, parsedForm) = parseBrandHeadline(titleRaw)
+                val genericInItalics = Regex("""<i>\(([^)]+)\)</i>""", RegexOption.IGNORE_CASE)
+                    .find(block)?.groupValues?.get(1)?.let(::stripTags).orEmpty()
+                val company = Regex("""manufactured by\s+(.+?)\.?$""", RegexOption.IGNORE_CASE)
+                    .find(pText)?.groupValues?.get(1)?.trim().orEmpty()
 
-            if (parsedName.isNotBlank()) {
-                brands.add(
-                    LiveSearchBrandHit(
-                        url = bUrl,
-                        brandName = parsedName,
-                        strength = parsedStrength,
-                        dosageForm = parsedForm,
-                        genericName = genericInItalics,
-                        manufacturer = company,
-                    ),
-                )
+                if (parsedName.isNotBlank()) {
+                    brands.add(
+                        LiveSearchBrandHit(
+                            url = bUrl,
+                            brandName = parsedName,
+                            strength = parsedStrength,
+                            dosageForm = parsedForm,
+                            genericName = genericInItalics,
+                            manufacturer = company,
+                        ),
+                    )
+                }
+            }
+        }
+
+        // Fallback if MedEx changed its wrapper class name: scan ALL brand links in the document, never just the first.
+        if (brands.isEmpty()) {
+            brandLinkRegex.findAll(html).forEach { bMatch ->
+                val bUrl = bMatch.groupValues[1].trim()
+                val titleRaw = stripTags(bMatch.groupValues[2])
+                val (parsedName, parsedStrength, parsedForm) = parseBrandHeadline(titleRaw)
+                if (parsedName.isNotBlank()) {
+                    brands.add(
+                        LiveSearchBrandHit(
+                            url = bUrl,
+                            brandName = parsedName,
+                            strength = parsedStrength,
+                            dosageForm = parsedForm,
+                            genericName = "",
+                            manufacturer = "",
+                        ),
+                    )
+                }
             }
         }
 
@@ -835,10 +949,27 @@ object MedExHtmlParser {
 
     private fun parseBrandHeadline(raw: String): Triple<String, String, String> {
         var text = raw.trim()
-        val formMatch = Regex("""\(([^)]+)\)\s*$""").find(text)
-        val form = formMatch?.groupValues?.get(1)?.trim().orEmpty()
-        if (formMatch != null) {
-            text = text.substring(0, formMatch.range.first).trim()
+        var form = ""
+
+        val trailingFormMatch = Regex("""\(([^)]+)\)\s*$""").find(text)
+        if (trailingFormMatch != null) {
+            form = trailingFormMatch.groupValues[1].trim()
+            text = text.substring(0, trailingFormMatch.range.first).trim()
+        } else {
+            val inlineFormMatch = Regex("""\(([^)]+)\)""").find(text)
+            if (inlineFormMatch != null) {
+                form = inlineFormMatch.groupValues[1].trim()
+                text = text.removeRange(inlineFormMatch.range).replace(Regex("""\s+"""), " ").trim()
+            } else {
+                val suffixFormMatch = Regex(
+                    """\s+(Film\s*Coated\s*Tablet|Chewable\s*Tablet|Dispersible\s*Tablet|Effervescent\s*Tablet|Sustained\s*Release\s*Tablet|Extended\s*Release\s*Tablet|Modified\s*Release\s*Tablet|Enteric\s*Coated\s*Tablet|Delayed\s*Release\s*Tablet|Gastro\s*Resistant\s*Tablet|MUPS\s*Tablet|XR\s*Tablet|ER\s*Tablet|SR\s*Tablet|CR\s*Tablet|DR\s*Tablet|MR\s*Tablet|DT\s*Tablet|PR\s*Tablet|ODT|IV\s*Injection|IM\s*Injection|Oral\s*Suspension|Oral\s*Solution|Eye\s*Drops|Ear\s*Drops|Nasal\s*Drops|Nasal\s*Spray|Pediatric\s*Drops|Paediatric\s*Drops|Dry\s*Syrup|Tablet|Capsule|Syrup|Suspension|Injection|Drops|Cream|Ointment|Gel|Inhaler|Suppository|Powder|Solution|Spray|Lotion|Sachet)\s*$""",
+                    RegexOption.IGNORE_CASE,
+                ).find(text)
+                if (suffixFormMatch != null) {
+                    form = suffixFormMatch.groupValues[1].trim()
+                    text = text.substring(0, suffixFormMatch.range.first).trim()
+                }
+            }
         }
 
         val strengthMatch = Regex(

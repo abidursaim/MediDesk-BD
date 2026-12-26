@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ChildCare
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.OpenInNew
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,8 +62,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -114,6 +119,7 @@ fun MedicineDetailView(
     onToggleBookmark: (CachedMedicineRecord) -> Unit,
     onRefreshFromAi: () -> Unit,
     onRefreshLiveOnline: () -> Unit = {},
+    onUpdatePrice: (Double, Double?, String?) -> Unit = { _, _, _ -> },
     onOpenSourceUrl: (String) -> Unit = {},
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -198,6 +204,9 @@ fun MedicineDetailView(
             val listState = rememberLazyListState()
             var visibleAltLimit by remember(record.cacheKey, isGenericOnlyMode) {
                 mutableIntStateOf(INITIAL_ALT_BATCH)
+            }
+            var showEditPriceDialog by remember(record.cacheKey) {
+                mutableStateOf(false)
             }
 
             LaunchedEffect(record.cacheKey, isGenericOnlyMode) {
@@ -437,95 +446,128 @@ fun MedicineDetailView(
                                             language = strings.language,
                                         )
                                     }
-                                    if (heroPrice != null && heroPrice.hasAnyPrice) {
-                                        val detailedSheet = heroPrice.formatDetailedSheetLabel(strings.language)
-                                        val packSummary = heroPrice.formatPackSummary(strings.language)
-                                        Surface(
-                                            color = Color.White.copy(alpha = 0.14f),
-                                            shape = RoundedCornerShape(16.dp),
-                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(top = 4.dp)
-                                                .testTag("detail_hero_price_card"),
+                                    val detailedSheet = heroPrice?.formatDetailedSheetLabel(strings.language)
+                                    val packSummary = heroPrice?.formatPackSummary(strings.language)
+                                    Surface(
+                                        color = Color.White.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(16.dp),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 4.dp)
+                                            .testTag("detail_hero_price_card"),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
-                                            Column(
-                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.Top,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
                                             ) {
-                                                FlowRow(
-                                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                                ) {
-                                                    Column {
-                                                        Text(
-                                                            text = if (heroPrice.isEstimatedPackPrice) strings.labelPerPack else strings.labelPerPiece,
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = Color.White.copy(alpha = 0.78f),
-                                                        )
-                                                        Text(
-                                                            text = heroPrice.primaryDisplay,
-                                                            style = MaterialTheme.typography.titleMedium.copy(
-                                                                fontFamily = if (strings.language == AppLanguage.EN) JetBrainsMonoFamily else MaterialTheme.typography.titleMedium.fontFamily,
-                                                                fontWeight = FontWeight.Bold,
-                                                            ),
-                                                            color = Color.White,
-                                                        )
-                                                    }
-                                                    if (!detailedSheet.isNullOrBlank()) {
+                                                if (heroPrice != null && heroPrice.hasAnyPrice) {
+                                                    FlowRow(
+                                                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                        modifier = Modifier.weight(1f),
+                                                    ) {
                                                         Column {
                                                             Text(
-                                                                text = strings.labelPerSheet,
+                                                                text = if (heroPrice.isEstimatedPackPrice) strings.labelPerPack else strings.labelPerPiece,
                                                                 style = MaterialTheme.typography.labelSmall,
-                                                                color = semantic.heroAccent,
+                                                                color = Color.White.copy(alpha = 0.78f),
                                                             )
                                                             Text(
-                                                                text = detailedSheet,
+                                                                text = heroPrice.primaryDisplay,
                                                                 style = MaterialTheme.typography.titleMedium.copy(
                                                                     fontFamily = if (strings.language == AppLanguage.EN) JetBrainsMonoFamily else MaterialTheme.typography.titleMedium.fontFamily,
                                                                     fontWeight = FontWeight.Bold,
                                                                 ),
                                                                 color = Color.White,
-                                                                modifier = Modifier.testTag("detail_hero_sheet_price"),
                                                             )
                                                         }
+                                                        if (!detailedSheet.isNullOrBlank()) {
+                                                            Column {
+                                                                Text(
+                                                                    text = strings.labelPerSheet,
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = semantic.heroAccent,
+                                                                )
+                                                                Text(
+                                                                    text = detailedSheet,
+                                                                    style = MaterialTheme.typography.titleMedium.copy(
+                                                                        fontFamily = if (strings.language == AppLanguage.EN) JetBrainsMonoFamily else MaterialTheme.typography.titleMedium.fontFamily,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                    ),
+                                                                    color = Color.White,
+                                                                    modifier = Modifier.testTag("detail_hero_sheet_price"),
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                } else {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = strings.labelPerPiece,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = Color.White.copy(alpha = 0.78f),
+                                                        )
+                                                        Text(
+                                                            text = if (strings.language == AppLanguage.BN) "মূল্য পাওয়া যায়নি" else "Price unavailable",
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = Color.White.copy(alpha = 0.92f),
+                                                        )
                                                     }
                                                 }
-                                                if (!packSummary.isNullOrBlank()) {
-                                                    Text(
-                                                        text = packSummary,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = Color.White.copy(alpha = 0.85f),
-                                                    )
-                                                }
-                                                val freshnessText = remember(
-                                                    record.unitPriceBdt,
-                                                    record.lastUpdated,
-                                                    record.priceSource,
-                                                    record.isOfflineFallback,
-                                                    strings.dbVerify,
-                                                    strings.language,
+
+                                                IconButton(
+                                                    onClick = { showEditPriceDialog = true },
+                                                    modifier = Modifier.testTag("edit_price_button"),
                                                 ) {
-                                                    PriceFreshnessFormatter.formatUnitPriceWithFreshness(
-                                                        unitPriceBdt = record.unitPriceBdt,
-                                                        lastUpdatedMillis = record.lastUpdated,
-                                                        priceSource = record.priceSource,
-                                                        isOfflineFallback = record.isOfflineFallback,
-                                                        dbVerify = strings.dbVerify,
-                                                        language = strings.language,
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Edit,
+                                                        contentDescription = if (strings.language == AppLanguage.BN) "মূল্য সম্পাদনা করুন" else "Edit Price",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(18.dp),
                                                     )
                                                 }
+                                            }
+                                            if (!packSummary.isNullOrBlank()) {
                                                 Text(
-                                                    text = freshnessText,
+                                                    text = packSummary,
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = if (record.isOfflineFallback) {
-                                                        Color(0xFFFFE082)
-                                                    } else {
-                                                        Color.White.copy(alpha = 0.90f)
-                                                    },
-                                                    modifier = Modifier.testTag("detail_price_freshness_badge"),
+                                                    color = Color.White.copy(alpha = 0.85f),
                                                 )
                                             }
+                                            val freshnessText = remember(
+                                                record.unitPriceBdt,
+                                                record.lastUpdated,
+                                                record.priceSource,
+                                                record.isOfflineFallback,
+                                                strings.dbVerify,
+                                                strings.language,
+                                            ) {
+                                                PriceFreshnessFormatter.formatUnitPriceWithFreshness(
+                                                    unitPriceBdt = record.unitPriceBdt,
+                                                    lastUpdatedMillis = record.lastUpdated,
+                                                    priceSource = record.priceSource,
+                                                    isOfflineFallback = record.isOfflineFallback,
+                                                    dbVerify = strings.dbVerify,
+                                                    language = strings.language,
+                                                )
+                                            }
+                                            Text(
+                                                text = freshnessText,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (record.isOfflineFallback) {
+                                                    Color(0xFFFFE082)
+                                                } else {
+                                                    Color.White.copy(alpha = 0.90f)
+                                                },
+                                                modifier = Modifier.testTag("detail_price_freshness_badge"),
+                                            )
                                         }
                                     }
                                 }
@@ -1243,6 +1285,131 @@ fun MedicineDetailView(
                         }
                     }
                 }
+            }
+
+            if (showEditPriceDialog) {
+                var unitInput by remember(record.cacheKey, showEditPriceDialog) {
+                    mutableStateOf(
+                        if (record.unitPriceBdt > 0.0) {
+                            String.format(Locale.US, "%.2f", record.unitPriceBdt)
+                        } else {
+                            ""
+                        },
+                    )
+                }
+                var stripInput by remember(record.cacheKey, showEditPriceDialog) {
+                    mutableStateOf(
+                        record.stripPriceBdt?.takeIf { it > 0.0 }?.let {
+                            String.format(Locale.US, "%.2f", it)
+                        }.orEmpty(),
+                    )
+                }
+                var packInput by remember(record.cacheKey, showEditPriceDialog) {
+                    mutableStateOf(record.packSize ?: detail.packInfo.orEmpty())
+                }
+                var validationError by remember(showEditPriceDialog) {
+                    mutableStateOf<String?>(null)
+                }
+                val parsedUnitPreview = unitInput.trim().toDoubleOrNull()?.takeIf { it > 0.0 }
+                val isSolidForm = detail.dosageForm.contains("tab", ignoreCase = true) ||
+                    detail.dosageForm.contains("cap", ignoreCase = true)
+                val autoStripHint = if (parsedUnitPreview != null && isSolidForm) {
+                    String.format(Locale.US, "%.2f", parsedUnitPreview * 10.0)
+                } else {
+                    ""
+                }
+
+                AlertDialog(
+                    onDismissRequest = { showEditPriceDialog = false },
+                    title = {
+                        Text(
+                            text = if (strings.language == AppLanguage.BN) {
+                                "মূল্য আপডেট করুন"
+                            } else {
+                                "Update Price"
+                            },
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = listOf(detail.searchedBrand, detail.strength, detail.dosageForm)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" "),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            OutlinedTextField(
+                                value = unitInput,
+                                onValueChange = {
+                                    unitInput = it
+                                    validationError = null
+                                },
+                                label = { Text("Unit Price (৳ / pc)") },
+                                placeholder = { Text("e.g., 19.20") },
+                                singleLine = true,
+                                isError = validationError != null,
+                                supportingText = validationError?.let { msg -> { Text(msg) } },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("edit_price_unit_input"),
+                            )
+                            OutlinedTextField(
+                                value = stripInput,
+                                onValueChange = { stripInput = it },
+                                label = { Text("Strip / Pack Price (৳, optional)") },
+                                placeholder = {
+                                    Text(if (autoStripHint.isNotBlank()) autoStripHint else "e.g., 192.00")
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("edit_price_strip_input"),
+                            )
+                            OutlinedTextField(
+                                value = packInput,
+                                onValueChange = { packInput = it },
+                                label = { Text("Pack Info (optional)") },
+                                placeholder = { Text("e.g., 10's strip") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("edit_price_pack_input"),
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val parsedUnit = unitInput.trim().toDoubleOrNull()
+                                if (parsedUnit == null || parsedUnit <= 0.0) {
+                                    validationError = "Enter a valid price greater than 0."
+                                    return@Button
+                                }
+                                val parsedStrip = stripInput.trim().toDoubleOrNull()?.takeIf { it > 0.0 }
+                                onUpdatePrice(parsedUnit, parsedStrip, packInput.trim().takeIf { it.isNotBlank() })
+                                showEditPriceDialog = false
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("edit_price_save_button"),
+                        ) {
+                            Text(if (strings.language == AppLanguage.BN) "সংরক্ষণ করুন" else "Save Price")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = { showEditPriceDialog = false },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(if (strings.language == AppLanguage.BN) "বাতিল" else "Cancel")
+                        }
+                    },
+                    modifier = Modifier.testTag("edit_price_dialog"),
+                )
             }
         }
     }

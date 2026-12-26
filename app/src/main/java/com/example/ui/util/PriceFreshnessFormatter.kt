@@ -25,6 +25,7 @@ object PriceFreshnessFormatter {
         val ageDays = TimeUnit.MILLISECONDS.toDays(ageMs)
         val ageMinutes = TimeUnit.MILLISECONDS.toMinutes(ageMs)
         val localizedSource = when {
+            priceSource.equals("Manual Verified", ignoreCase = true) -> "Manual Verified"
             priceSource.equals("Live Web", ignoreCase = true) ||
                 priceSource.contains("Live", ignoreCase = true) -> dbVerify.priceSourceLiveWeb
             priceSource.equals("Auto-Sync DB", ignoreCase = true) ||

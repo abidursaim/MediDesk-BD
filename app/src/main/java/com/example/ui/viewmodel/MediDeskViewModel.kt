@@ -37,6 +37,7 @@ import com.example.data.remote.ApkUpdateManager
 import com.example.data.remote.AppUpdateCheckResult
 import com.example.data.remote.CatalogSyncProgress
 import com.example.data.remote.LiveFetchResult
+import com.example.data.remote.LiveMedicineCatalogClient
 import com.example.data.repository.MediDeskRepository
 import com.example.data.repository.RepoResult
 import com.example.data.worker.CatalogSyncWorker
@@ -1174,8 +1175,12 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
                 // Prefer newest live/auto-synced entry while preserving bookmarks & notes.
                 val candidates = listOfNotNull(roomRecord, roomCatalogRecord, catalogRecord)
                 val best = candidates.maxByOrNull { rec ->
-                    val liveBoost = if (rec.priceSource.equals("Live Web", true) || rec.detail.lastOnlineUpdatedAt != null) 1 else 0
-                    liveBoost * 1_000_000_000_000L + rec.lastUpdated
+                    val sourceBoost = when {
+                        rec.priceSource.equals("Manual Verified", true) -> 2
+                        rec.priceSource.equals("Live Web", true) || rec.detail.lastOnlineUpdatedAt != null -> 1
+                        else -> 0
+                    }
+                    sourceBoost * 1_000_000_000_000L + rec.lastUpdated
                 }
                 val resolvedRecord = best?.copy(
                     cacheKey = roomRecord?.cacheKey ?: best.cacheKey,
@@ -1321,30 +1326,101 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             else -> lastSelectedVariant
         } ?: return
 
+        val requestedCacheKey = existingRecord?.cacheKey
         detailJob?.cancel()
         _isRefreshingDetailOnline.value = true
         detailJob = viewModelScope.launch {
-            when (val res = repository.refreshLiveMedicineOnline(variant, existingRecord, settingsState.value)) {
-                is LiveFetchResult.Success -> {
-                    _catalogStats.value = catalogDb.getStats()
-                    runFullDatabaseVerification(silent = true)
-                    lastSelectedCacheKey = res.data.cacheKey
-                    _detailState.value = DetailUiState.Success(
-                        record = res.data,
-                        fromGenericSearch = lastOpenedFromGeneric,
-                    )
-                    val msg = if (res.data.isOfflineFallback) {
-                        activeStrings().dbVerify.offlineCachedPrice
-                    } else {
-                        activeStrings().toastUpdatedFromOnline
+            try {
+                when (val res = repository.refreshLiveMedicineOnline(variant, existingRecord, settingsState.value)) {
+                    is LiveFetchResult.Success -> {
+                        _catalogStats.value = catalogDb.getStats()
+                        val stillViewingSame = when (val active = _detailState.value) {
+                            is DetailUiState.Success -> {
+                                if (requestedCacheKey != null) {
+                                    active.record.cacheKey == requestedCacheKey
+                                } else {
+                                    LiveMedicineCatalogClient.isSameMedicineMatch(
+                                        requested = variant,
+                                        candidateBrand = active.record.detail.searchedBrand,
+                                        candidateStrength = active.record.detail.strength,
+                                        candidateForm = active.record.detail.dosageForm,
+                                    )
+                                }
+                            }
+                            is DetailUiState.Error -> LiveMedicineCatalogClient.isSameMedicineMatch(
+                                requested = variant,
+                                candidateBrand = active.variant.brandName,
+                                candidateStrength = active.variant.strength,
+                                candidateForm = active.variant.dosageForm,
+                            )
+                            else -> false
+                        }
+                        if (stillViewingSame) {
+                            val resultMatchesRequested = LiveMedicineCatalogClient.isSameMedicineMatch(
+                                requested = variant,
+                                candidateBrand = res.data.detail.searchedBrand,
+                                candidateStrength = res.data.detail.strength,
+                                candidateForm = res.data.detail.dosageForm,
+                            )
+                            if (resultMatchesRequested) {
+                                lastSelectedCacheKey = res.data.cacheKey
+                                _detailState.value = DetailUiState.Success(
+                                    record = res.data,
+                                    fromGenericSearch = lastOpenedFromGeneric,
+                                )
+                            }
+                        }
+                        val msg = if (res.data.isOfflineFallback) {
+                            activeStrings().dbVerify.offlineCachedPrice
+                        } else {
+                            activeStrings().toastUpdatedFromOnline
+                        }
+                        _toastEvents.tryEmit(msg)
                     }
-                    _toastEvents.tryEmit(msg)
+                    is LiveFetchResult.Failure -> {
+                        _toastEvents.tryEmit(activeStrings().toastOnlineRefreshFailed(res.reason))
+                    }
                 }
-                is LiveFetchResult.Failure -> {
-                    _toastEvents.tryEmit(activeStrings().toastOnlineRefreshFailed(res.reason))
-                }
+            } finally {
+                _isRefreshingDetailOnline.value = false
             }
-            _isRefreshingDetailOnline.value = false
+        }
+    }
+
+    fun updateCurrentMedicinePrice(
+        unitPriceBdt: Double,
+        stripPriceBdt: Double?,
+        packInfo: String?,
+    ) {
+        if (unitPriceBdt <= 0.0) {
+            _toastEvents.tryEmit("Please enter a valid unit price greater than 0.")
+            return
+        }
+        val current = _detailState.value as? DetailUiState.Success ?: return
+        val requestedRecord = current.record
+        val requestedCacheKey = requestedRecord.cacheKey
+        viewModelScope.launch {
+            try {
+                val updated = repository.saveManualPriceUpdate(
+                    record = requestedRecord,
+                    unitPriceBdt = unitPriceBdt,
+                    stripPriceBdt = stripPriceBdt,
+                    packInfo = packInfo,
+                )
+                _catalogStats.value = catalogDb.getStats()
+                val active = _detailState.value
+                if (active is DetailUiState.Success && active.record.cacheKey == requestedCacheKey) {
+                    lastSelectedCacheKey = updated.cacheKey
+                    _detailState.value = active.copy(record = updated)
+                }
+                _toastEvents.tryEmit(
+                    String.format(Locale.US, "Price updated to ৳%.2f / pc.", unitPriceBdt),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _toastEvents.tryEmit("Unable to save price: ${e.message ?: "Storage error"}")
+            }
         }
     }
 
@@ -1740,22 +1816,37 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         }
         repository.markDbChecked(versionLabel)
 
-        // If a medicine detail is currently open and we synced live updates, reload it immediately.
+        // Only refresh the currently open medicine detail if it strictly matches the exact same medicine,
+        // is genuinely newer, and was not manually verified by the pharmacist.
         val openDetail = _detailState.value as? DetailUiState.Success
-        if (openDetail != null && liveSummary.updatedBrands > 0) {
-            val fresh = catalogDb.loadMedicineDetail(
-                VariantSuggestion(
-                    brandName = openDetail.record.detail.searchedBrand,
-                    genericName = openDetail.record.detail.genericName,
-                    strength = openDetail.record.detail.strength,
-                    dosageForm = openDetail.record.detail.dosageForm,
-                ),
+        if (openDetail != null &&
+            liveSummary.updatedBrands > 0 &&
+            !openDetail.record.priceSource.equals("Manual Verified", ignoreCase = true)
+        ) {
+            val openVariant = VariantSuggestion(
+                brandName = openDetail.record.detail.searchedBrand,
+                genericName = openDetail.record.detail.genericName,
+                strength = openDetail.record.detail.strength,
+                dosageForm = openDetail.record.detail.dosageForm,
             )
-            if (fresh != null) {
-                _detailState.value = openDetail.copy(
+            val fresh = catalogDb.loadMedicineDetail(openVariant)
+            val activeNow = _detailState.value as? DetailUiState.Success
+            if (fresh != null &&
+                activeNow != null &&
+                activeNow.record.cacheKey == openDetail.record.cacheKey &&
+                fresh.lastUpdated > activeNow.record.lastUpdated &&
+                LiveMedicineCatalogClient.isSameMedicineMatch(
+                    requested = openVariant,
+                    candidateBrand = fresh.detail.searchedBrand,
+                    candidateStrength = fresh.detail.strength,
+                    candidateForm = fresh.detail.dosageForm,
+                )
+            ) {
+                _detailState.value = activeNow.copy(
                     record = fresh.copy(
-                        cacheKey = openDetail.record.cacheKey,
-                        isBookmarked = openDetail.record.isBookmarked,
+                        cacheKey = activeNow.record.cacheKey,
+                        isBookmarked = activeNow.record.isBookmarked,
+                        customNote = activeNow.record.customNote,
                     ),
                 )
             }

@@ -645,6 +645,33 @@ class OfflineCatalogDatabase(private val context: Context) {
             applyLiveGenericPackageInternal(db, pkg, System.currentTimeMillis(), explicitBrandDar = null)
         }
 
+    suspend fun updateManualBrandPrice(
+        variant: VariantSuggestion,
+        unitPriceBdt: Double,
+        stripPriceBdt: Double?,
+        packInfo: String?,
+        updatedAt: Long = System.currentTimeMillis(),
+    ): Int = withContext(Dispatchers.IO) {
+        val db = ensureReady() ?: return@withContext 0
+        if (db.isReadOnly || unitPriceBdt <= 0.0) return@withContext 0
+        mutex.withLock {
+            val existingRow = findBrandRow(db, variant) ?: return@withLock 0
+            val unitText = String.format(Locale.US, "৳%.2f/pc", unitPriceBdt)
+            val resolvedPack = packInfo?.trim()?.takeIf { it.isNotBlank() }
+                ?: if (stripPriceBdt != null && stripPriceBdt > 0.0) {
+                    String.format(Locale.US, "10's strip: ৳ %.2f", stripPriceBdt)
+                } else {
+                    existingRow.packInfo
+                }
+            val cv = ContentValues().apply {
+                put("price", unitText)
+                if (resolvedPack.isNotBlank()) put("pack_info", resolvedPack)
+                put("last_online_updated_at", updatedAt)
+            }
+            db.update("brands", cv, "id = ?", arrayOf(existingRow.id.toString()))
+        }
+    }
+
     private suspend fun applyLiveGenericPackageInternal(
         db: SQLiteDatabase,
         pkg: LiveGenericSyncPackage,
@@ -1219,6 +1246,19 @@ class OfflineCatalogDatabase(private val context: Context) {
         )
 
         val now = System.currentTimeMillis()
+        val parsedUnit = Regex("""(\d+(?:,\d{3})*(?:\.\d+)?)""")
+            .find(brandRow.price)
+            ?.groupValues?.get(1)
+            ?.replace(",", "")
+            ?.toDoubleOrNull()
+            ?.takeIf { it > 0.0 }
+            ?: 0.0
+        val lowerForm = brandRow.form.lowercase(Locale.ROOT)
+        val parsedStrip = if (parsedUnit > 0.0 && (lowerForm.contains("tablet") || lowerForm.contains("capsule") || lowerForm.contains("caplet"))) {
+            kotlin.math.round(parsedUnit * 10.0 * 100.0) / 100.0
+        } else {
+            null
+        }
         CachedMedicineRecord(
             cacheKey = listOf(brandRow.brandName, genericName, brandRow.strength, brandRow.form)
                 .joinToString("|") { it.lowercase().trim().replace(Regex("\\s+"), " ") }
@@ -1226,10 +1266,15 @@ class OfflineCatalogDatabase(private val context: Context) {
             detail = detail,
             isBookmarked = false,
             lastAccessedAt = now,
-            updatedAt = effectiveOnlineTs ?: now,
+            updatedAt = effectiveOnlineTs ?: 0L,
             sourceModel = if (effectiveOnlineTs != null) LIVE_SYNCED_CATALOG_LABEL else OFFLINE_CATALOG_LABEL,
             webGrounded = effectiveOnlineTs != null,
             loadedFromCache = effectiveOnlineTs == null,
+            unitPriceBdt = parsedUnit,
+            stripPriceBdt = parsedStrip,
+            packSize = brandRow.packInfo.takeIf { it.isNotBlank() },
+            lastUpdated = effectiveOnlineTs ?: 0L,
+            priceSource = if (effectiveOnlineTs != null) "Live Web" else "Local Cache",
         )
     }
 
@@ -1253,8 +1298,17 @@ class OfflineCatalogDatabase(private val context: Context) {
             }
         }
 
-        val bNorm = variant.brandName.trim().lowercase()
-        val sNorm = variant.strength.trim().lowercase().replace(Regex("\\s+"), "")
+        val bNorm = variant.brandName.trim().lowercase(Locale.ROOT)
+        val sNorm = variant.strength.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), "")
+        val fNorm = variant.dosageForm.trim().lowercase(Locale.ROOT)
+        if (bNorm.isNotEmpty() && sNorm.isNotEmpty() && fNorm.isNotEmpty()) {
+            db.rawQuery(
+                "$baseSelect WHERE b.brand_name_norm = ? AND b.strength_norm = ? AND b.form_norm = ? LIMIT 1",
+                arrayOf(bNorm, sNorm, fNorm),
+            ).use { cur ->
+                if (cur.moveToFirst()) return cur.toBrandRow()
+            }
+        }
         if (bNorm.isNotEmpty() && sNorm.isNotEmpty()) {
             db.rawQuery(
                 "$baseSelect WHERE b.brand_name_norm = ? AND b.strength_norm = ? LIMIT 1",
@@ -1264,22 +1318,11 @@ class OfflineCatalogDatabase(private val context: Context) {
             }
         }
 
-        if (bNorm.isNotEmpty()) {
-            val escapedB = escapeLike(bNorm)
+        // Exact brand name match only (never LIKE prefix or generic fallback that silently jumps to another brand)
+        if (bNorm.isNotEmpty() && sNorm.isEmpty()) {
             db.rawQuery(
-                "$baseSelect WHERE b.brand_name_norm = ? OR b.brand_name_norm LIKE ? ESCAPE '\\' ORDER BY CASE WHEN b.brand_name_norm = ? THEN 0 ELSE 1 END LIMIT 1",
-                arrayOf(bNorm, "$escapedB%", bNorm),
-            ).use { cur ->
-                if (cur.moveToFirst()) return cur.toBrandRow()
-            }
-        }
-
-        val gNorm = variant.genericName.trim().lowercase()
-        if (gNorm.isNotEmpty()) {
-            val escapedG = escapeLike(gNorm)
-            db.rawQuery(
-                "$baseSelect WHERE g.name_norm LIKE ? ESCAPE '\\' LIMIT 1",
-                arrayOf("$escapedG%"),
+                "$baseSelect WHERE b.brand_name_norm = ? LIMIT 1",
+                arrayOf(bNorm),
             ).use { cur ->
                 if (cur.moveToFirst()) return cur.toBrandRow()
             }
