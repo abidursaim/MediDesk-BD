@@ -8,7 +8,6 @@ on:
     tags:
       - "v*"
     paths-ignore:
-      - 'data/**'
       - 'scripts/**'
   pull_request:
     branches:
@@ -133,6 +132,27 @@ jobs:
             exit 1
           fi
           rm -f /tmp/keystore_info.txt
+
+      - name: Verify bundled offline medicine catalog
+        shell: bash
+        run: |
+          set -euo pipefail
+          DB_PATH="app/src/main/assets/medidesk_catalog.db"
+          if [ ! -s "$DB_PATH" ]; then
+            echo "::error::Missing bundled catalog at $DB_PATH"
+            exit 1
+          fi
+          ls -lh "$DB_PATH"
+          python3 -c "
+          import sqlite3
+          c = sqlite3.connect('$DB_PATH')
+          brands = c.execute('SELECT count(*) FROM brands').fetchone()[0]
+          priced = c.execute(\"SELECT count(*) FROM brands WHERE price IS NOT NULL AND price != ''\").fetchone()[0]
+          cols = [r[1] for r in c.execute('PRAGMA table_info(brands)')]
+          linked = c.execute(\"SELECT count(*) FROM brands WHERE source_url IS NOT NULL AND source_url != ''\").fetchone()[0] if 'source_url' in cols else 0
+          print(f'Bundled catalog: {brands:,} brands | {priced:,} priced | {linked:,} live-linked')
+          assert brands >= 70000, f'Expected >= 70k brands, found {brands}'
+          "
 
       - name: Build APK
         shell: bash

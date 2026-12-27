@@ -293,7 +293,7 @@ class ExampleRobolectricTest {
         // AI options stay visible in a locked/disabled state without key
         composeRule.onNodeWithTag("big_btn_ai_search", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
         composeRule.onNodeWithTag("big_btn_ai_chatbot", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
-        composeRule.onNodeWithTag("mode_chip_ai", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithTag("dashboard_unlock_ai_banner", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
 
         // Settings model selector stays visible-disabled without key, unlocks & searches when key added
         composeRule.onNodeWithTag("settings_button").performClick()
@@ -313,14 +313,10 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("settings_save_button").performClick()
 
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            runCatching {
-                composeRule.onNodeWithTag("mode_chip_ai", useUnmergedTree = true).assertIsEnabled()
-                true
-            }.getOrDefault(false)
+            composeRule.onAllNodesWithTag("dashboard_unlock_ai_banner").fetchSemanticsNodes().isEmpty()
         }
         composeRule.onNodeWithTag("big_btn_ai_search", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsEnabled()
         composeRule.onNodeWithTag("big_btn_ai_chatbot", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsEnabled()
-        composeRule.onNodeWithTag("mode_chip_ai", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsEnabled()
 
         // Remove API key -> AI options disable again cleanly while staying visible
         composeRule.onNodeWithTag("settings_button").performClick()
@@ -329,14 +325,11 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("settings_save_button").performClick()
 
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            runCatching {
-                composeRule.onNodeWithTag("mode_chip_ai", useUnmergedTree = true).assertIsNotEnabled()
-                true
-            }.getOrDefault(false)
+            composeRule.onAllNodesWithTag("dashboard_unlock_ai_banner").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("big_btn_ai_search", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
         composeRule.onNodeWithTag("big_btn_ai_chatbot", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
-        composeRule.onNodeWithTag("mode_chip_ai", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithTag("dashboard_unlock_ai_banner", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
     }
 
     @Test

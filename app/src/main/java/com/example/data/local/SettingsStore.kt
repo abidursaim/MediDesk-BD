@@ -167,7 +167,10 @@ class SettingsStore(context: Context) {
             autoUpdateDatabase = prefs[Keys.AUTO_UPDATE_DATABASE] ?: true,
             autoUpdateAiModels = prefs[Keys.AUTO_UPDATE_AI_MODELS] ?: true,
             githubRepo = prefs[Keys.GITHUB_REPO]?.takeIf { it.isNotBlank() } ?: "abidursaim/MediDesk-BD",
-            remoteCatalogUrl = prefs[Keys.REMOTE_CATALOG_URL]?.takeIf { it.isNotBlank() } ?: DEFAULT_REMOTE_CATALOG_URL,
+            remoteCatalogUrl = prefs[Keys.REMOTE_CATALOG_URL]
+                ?.trim()
+                ?.takeIf { it.isNotBlank() && !it.endsWith("/data/medicines.json", ignoreCase = true) }
+                ?: DEFAULT_REMOTE_CATALOG_URL,
             showPrices = prefs[Keys.SHOW_PRICES] ?: true,
             showSafetyNotes = prefs[Keys.SHOW_SAFETY_NOTES] ?: true,
             saveHistory = prefs[Keys.SAVE_HISTORY] ?: true,
@@ -255,7 +258,10 @@ class SettingsStore(context: Context) {
             prefs[Keys.AUTO_UPDATE_DATABASE] = settings.autoUpdateDatabase
             prefs[Keys.AUTO_UPDATE_AI_MODELS] = settings.autoUpdateAiModels
             prefs[Keys.GITHUB_REPO] = settings.githubRepo.trim().ifBlank { "abidursaim/MediDesk-BD" }
-            prefs[Keys.REMOTE_CATALOG_URL] = settings.remoteCatalogUrl.trim().ifBlank { DEFAULT_REMOTE_CATALOG_URL }
+            prefs[Keys.REMOTE_CATALOG_URL] = settings.remoteCatalogUrl
+                .trim()
+                .takeIf { it.isNotBlank() && !it.endsWith("/data/medicines.json", ignoreCase = true) }
+                ?: DEFAULT_REMOTE_CATALOG_URL
             prefs[Keys.SHOW_PRICES] = settings.showPrices
             prefs[Keys.SHOW_SAFETY_NOTES] = settings.showSafetyNotes
             prefs[Keys.SAVE_HISTORY] = settings.saveHistory

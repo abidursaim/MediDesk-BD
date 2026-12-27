@@ -3,9 +3,8 @@ package com.example.data.model
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 
-// Replace <MY_GITHUB_USER>/<MY_REPO> in Settings or here if using your own fork:
-const val DEFAULT_REMOTE_CATALOG_URL =
-    "https://raw.githubusercontent.com/abidursaim/MediDesk-BD/main/data/medicines.json"
+// Optional custom HTTPS JSON catalog feed URL (leave blank to use the bundled SQLite DB + live refresh)
+const val DEFAULT_REMOTE_CATALOG_URL = ""
 
 @JsonClass(generateAdapter = true)
 data class VariantSuggestion(

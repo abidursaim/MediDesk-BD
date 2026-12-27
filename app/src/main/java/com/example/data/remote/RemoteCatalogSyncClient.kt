@@ -29,8 +29,8 @@ data class RemoteCatalogSyncResult(
 )
 
 /**
- * Memory-safe streaming JSON downloader & batch upserter for the self-populating
- * Bangladesh medicine catalog (`data/medicines.json`).
+ * Memory-safe streaming JSON downloader & batch upserter for optional custom
+ * HTTPS medicine catalog JSON feeds.
  *
  * Uses [JsonReader] streaming so low-RAM Android devices can ingest tens of thousands
  * of medicines in small batches without allocating the full JSON array in memory.
@@ -48,7 +48,12 @@ class RemoteCatalogSyncClient(
         remoteUrl: String = DEFAULT_REMOTE_CATALOG_URL,
         onProgress: (CatalogSyncProgress) -> Unit = {},
     ): Result<RemoteCatalogSyncResult> = withContext(Dispatchers.IO) {
-        val targetUrl = remoteUrl.trim().ifBlank { DEFAULT_REMOTE_CATALOG_URL }
+        val targetUrl = remoteUrl.trim()
+        if (targetUrl.isBlank() || targetUrl.endsWith("/data/medicines.json", ignoreCase = true)) {
+            return@withContext Result.failure(
+                IllegalArgumentException("No custom remote catalog URL configured."),
+            )
+        }
         if (!targetUrl.startsWith("https://", ignoreCase = true)) {
             return@withContext Result.failure(
                 IllegalArgumentException("Remote catalog URL must use HTTPS."),

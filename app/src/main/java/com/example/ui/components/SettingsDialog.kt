@@ -1009,8 +1009,8 @@ fun SettingsDialog(
                                 remoteCatalogUrl = it
                                 remoteCatalogUrlError = null
                             },
-                            label = { Text("Remote Catalog JSON URL (HTTPS)") },
-                            placeholder = { Text(DEFAULT_REMOTE_CATALOG_URL) },
+                            label = { Text("Custom Remote Catalog JSON URL (Optional)") },
+                            placeholder = { Text("https://example.com/custom-medicines.json") },
                             isError = remoteCatalogUrlError != null,
                             supportingText = {
                                 val err = remoteCatalogUrlError

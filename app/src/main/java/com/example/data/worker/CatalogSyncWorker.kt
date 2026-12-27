@@ -34,10 +34,11 @@ class CatalogSyncWorker(
 
         val configuredUrl = inputData.getString(KEY_REMOTE_URL)
             ?.trim()
-            ?.takeIf { it.startsWith("https://", ignoreCase = true) }
-            ?: settings.remoteCatalogUrl.trim().ifBlank {
-                "https://raw.githubusercontent.com/${settings.githubRepo.trim().ifBlank { "abidursaim/MediDesk-BD" }}/main/data/medicines.json"
-            }
+            ?.takeIf { it.startsWith("https://", ignoreCase = true) && !it.endsWith("/data/medicines.json", ignoreCase = true) }
+            ?: settings.remoteCatalogUrl
+                .trim()
+                .takeIf { it.startsWith("https://", ignoreCase = true) && !it.endsWith("/data/medicines.json", ignoreCase = true) }
+            ?: return Result.success()
 
         val syncClient = RemoteCatalogSyncClient()
         val outcome = syncClient.downloadAndSyncCatalog(

@@ -74,7 +74,7 @@ class CatalogSyncRobolectricTest {
         val result = client.parseAndUpsertStream(
             inputStream = ByteArrayInputStream(json.toByteArray(Charsets.UTF_8)),
             dao = dao,
-            remoteUrl = "https://raw.githubusercontent.com/abidursaim/MediDesk-BD/main/data/medicines.json",
+            remoteUrl = "https://example.com/custom-catalog.json",
             batchSize = 1,
         )
 
@@ -98,7 +98,7 @@ class CatalogSyncRobolectricTest {
         val staleRes = client.parseAndUpsertStream(
             inputStream = ByteArrayInputStream(staleJson.toByteArray(Charsets.UTF_8)),
             dao = dao,
-            remoteUrl = "https://raw.githubusercontent.com/abidursaim/MediDesk-BD/main/data/medicines.json",
+            remoteUrl = "https://example.com/custom-catalog.json",
         )
         assertEquals(0, staleRes.syncedCount)
         assertEquals(1, staleRes.skippedOlderCount)

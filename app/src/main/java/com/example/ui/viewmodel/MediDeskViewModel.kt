@@ -412,19 +412,24 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             _catalogStats.value = catalogDb.getStats()
             runFullDatabaseVerification(silent = true)
             if (!disableBackgroundNetworkSyncForTests) {
-                CatalogSyncWorker.schedulePeriodicSync(getApplication())
-                val roomCount = repository.getCatalogMedicineCount()
-                if (roomCount == 0) {
-                    val settings = repository.settingsFlow.first()
-                    _isDownloadingInitialCatalog.value = true
-                    _catalogSyncProgress.value = CatalogSyncProgress(0, 0)
-                    repository.syncFullRemoteCatalog(
-                        remoteUrl = settings.remoteCatalogUrl,
-                        onProgress = { progress -> _catalogSyncProgress.value = progress },
-                    )
-                    _isDownloadingInitialCatalog.value = false
-                    _catalogSyncProgress.value = null
-                    runFullDatabaseVerification(silent = true)
+                val settings = repository.settingsFlow.first()
+                val customRemoteUrl = settings.remoteCatalogUrl.trim()
+                if (customRemoteUrl.startsWith("https://", ignoreCase = true) &&
+                    !customRemoteUrl.endsWith("/data/medicines.json", ignoreCase = true)
+                ) {
+                    CatalogSyncWorker.schedulePeriodicSync(getApplication())
+                    val roomCount = repository.getCatalogMedicineCount()
+                    if (roomCount == 0) {
+                        _isDownloadingInitialCatalog.value = true
+                        _catalogSyncProgress.value = CatalogSyncProgress(0, 0)
+                        repository.syncFullRemoteCatalog(
+                            remoteUrl = customRemoteUrl,
+                            onProgress = { progress -> _catalogSyncProgress.value = progress },
+                        )
+                        _isDownloadingInitialCatalog.value = false
+                        _catalogSyncProgress.value = null
+                        runFullDatabaseVerification(silent = true)
+                    }
                 }
             }
             runStartupAutoChecks()
@@ -1793,11 +1798,12 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
-        // Stream remote GitHub JSON (`data/medicines.json`) into Room `medicines` table with progress updates
-        val remoteUrl = settingsState.value.remoteCatalogUrl.trim().ifBlank {
-            "https://raw.githubusercontent.com/$githubRepo/main/data/medicines.json"
-        }
-        val remoteRoomSynced = if (!disableBackgroundNetworkSyncForTests) {
+        // Optional custom HTTPS remote catalog JSON feed (only runs when explicitly configured in Settings)
+        val remoteUrl = settingsState.value.remoteCatalogUrl
+            .trim()
+            .takeIf { it.startsWith("https://", ignoreCase = true) && !it.endsWith("/data/medicines.json", ignoreCase = true) }
+            .orEmpty()
+        val remoteRoomSynced = if (!disableBackgroundNetworkSyncForTests && remoteUrl.isNotEmpty()) {
             _catalogSyncProgress.value = CatalogSyncProgress(0, 0)
             val syncOutcome = repository.syncFullRemoteCatalog(
                 remoteUrl = remoteUrl,
@@ -1920,10 +1926,10 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         if (_isSyncingDb.value) return
         val sources = _selectedCatalogSources.value
         if (sources.isEmpty()) return
-        val repo = (repoOverride ?: settingsState.value.githubRepo).trim()
-        val remoteUrl = settingsState.value.remoteCatalogUrl.trim().ifBlank {
-            "https://raw.githubusercontent.com/$repo/main/data/medicines.json"
-        }
+        val remoteUrl = settingsState.value.remoteCatalogUrl
+            .trim()
+            .takeIf { it.startsWith("https://", ignoreCase = true) && !it.endsWith("/data/medicines.json", ignoreCase = true) }
+            .orEmpty()
         _isSyncingDb.value = true
         multiSourceSyncJob = viewModelScope.launch {
             try {

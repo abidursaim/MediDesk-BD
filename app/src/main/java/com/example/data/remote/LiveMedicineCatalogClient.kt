@@ -698,7 +698,7 @@ class LiveMedicineCatalogClient(
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
         private val STOP_FORM_WORDS = setOf(
-            "tablet", "tablets", "tab", "tabs", "tb",
+            "tablet", "tablets", "tab", "tabs", "tb", "caplet", "caplets",
             "capsule", "capsules", "cap", "caps", "cp",
             "syrup", "syr", "suspension", "susp",
             "injection", "injectable", "inj", "iv", "im", "vial", "ampoule", "amp", "infusion",
@@ -706,9 +706,7 @@ class LiveMedicineCatalogClient(
             "cream", "ointment", "oint", "gel", "lotion", "spray", "inhaler", "solution", "soln", "sol",
             "powder", "sachet", "suppository", "supp", "granules", "elixir", "emulsion", "soap", "shampoo",
             "liquid", "mouthwash", "gargle", "nebuliser", "nebulizer", "respule", "prefilled", "syringe",
-            "sr", "er", "xr", "cr", "dr", "mr", "ds", "plus", "forte", "max", "extra", "junior",
-            "pediatric", "paediatric", "kids", "adult", "film", "coated", "enteric", "chewable",
-            "dispersible", "effervescent", "sustained", "extended", "modified", "release",
+            "film", "coated", "enteric", "chewable", "dispersible", "effervescent",
         )
         private val GENERIC_IGNORE_WORDS = setOf(
             "hcl", "hydrochloride", "sodium", "potassium", "calcium", "maleate", "tartrate",

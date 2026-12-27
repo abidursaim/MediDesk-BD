@@ -1627,7 +1627,7 @@ class OfflineCatalogDatabase(private val context: Context) {
         private const val DB_NAME = "medidesk_catalog.db"
         private const val PREFS_NAME = "medidesk_catalog_prefs"
         private const val KEY_VERSION = "catalog_db_version"
-        private const val CATALOG_VERSION = 3
+        private const val CATALOG_VERSION = 4
         const val OFFLINE_CATALOG_LABEL = "Offline DB (DGDA + MedEx + Arogga + MedEasy)"
         const val LIVE_SYNCED_CATALOG_LABEL = "Live Multi-Source"
     }

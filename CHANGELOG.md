@@ -7,10 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [1.9.0] - 2026-12-27
 
 ### Added
-- **77,279-Brand Multi-Source Offline Catalog (`CATALOG_VERSION = 3`)**: Enriched `app/src/main/assets/medidesk_catalog.db` (33.93 MB, verified `PRAGMA quick_check = ok`) using smart offline DGDA fuzzy linking and the **Arogga BD v3 JSON API**:
-  - **77,279 total brands** (+16,632 new Arogga entries), **3,760 generics**, **831 companies**, and **1,003 herbal brands**
-  - **65,039 live-linked brands (84.2%)**: **38,370** MedEx BD, **23,191** Arogga BD v3 API, and **3,478** MedEasy BD (up from 29,192 / 48.1%)
-  - **70,934 priced brands (91.8%)** (up from 50,605)
+- **77,307-Brand Multi-Source Offline Catalog (`CATALOG_VERSION = 4`)**: Enriched `app/src/main/assets/medidesk_catalog.db` (33.97 MB, verified `PRAGMA quick_check = ok`) using smart offline DGDA fuzzy linking and the **Arogga BD v3 JSON API**:
+  - **77,307 total brands** (+16,660 new Arogga entries), **3,761 generics**, **831 companies**, and **1,003 herbal brands**
+  - **65,197 live-linked brands (84.3%)**: **38,545** MedEx BD, **23,168** Arogga BD v3 API, and **3,484** MedEasy BD (up from 29,192 / 48.1%)
+  - **70,989 priced brands (91.8%)** and **67,738 pack-info entries** (up from 50,605 priced)
 - **Arogga BD v3 Live API Integration**: Added `AroggaV3ApiParser`, direct `_product_id` JSON fast path (~120ms), Bengali medicine name metadata, and selectable **Arogga BD API** source inside `MultiSourceCatalogUpdater`.
 - **Dedicated Responsive Search Pages**: Split **Brand Search**, **Generic Search**, **Company Search**, and **AI Search** into separate, focused pages (`DedicatedSearchPages.kt`) with tailored top bars, clean back navigation, and responsive 1-column/2-column grids on phones, foldables, and tablets.
 

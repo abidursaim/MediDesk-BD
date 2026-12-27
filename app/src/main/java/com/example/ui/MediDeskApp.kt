@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.app.Application
 import android.content.Intent
 import androidx.core.net.toUri
 import androidx.activity.compose.BackHandler
@@ -73,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -121,7 +123,10 @@ private enum class ActiveDestination {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MediDeskApp(
-    viewModel: MediDeskViewModel = viewModel(),
+    viewModel: MediDeskViewModel = viewModel(
+        factory = (LocalContext.current.applicationContext as? Application)
+            ?.let { ViewModelProvider.AndroidViewModelFactory(it) },
+    ),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val systemDark = isSystemInDarkTheme()

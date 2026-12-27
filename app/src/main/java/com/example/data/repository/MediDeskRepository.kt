@@ -117,7 +117,10 @@ class MediDeskRepository(
         remoteUrl: String,
         onProgress: (CatalogSyncProgress) -> Unit = {},
     ): Result<RemoteCatalogSyncResult> {
-        val targetUrl = remoteUrl.trim().ifBlank { DEFAULT_REMOTE_CATALOG_URL }
+        val targetUrl = remoteUrl.trim()
+        if (targetUrl.isBlank() || targetUrl.endsWith("/data/medicines.json", ignoreCase = true)) {
+            return Result.failure(IllegalArgumentException("No custom remote catalog URL configured."))
+        }
         val result = remoteCatalogSyncClient.downloadAndSyncCatalog(
             dao = dao,
             remoteUrl = targetUrl,
@@ -928,8 +931,12 @@ class MediDeskRepository(
             sources = sources,
             manualPreserveKeys = preserveKeys,
             remoteJsonSync = {
-                val res = syncFullRemoteCatalog(remoteUrl)
-                res.getOrNull()?.syncedCount ?: 0
+                if (remoteUrl.isBlank()) {
+                    0
+                } else {
+                    val res = syncFullRemoteCatalog(remoteUrl)
+                    res.getOrNull()?.syncedCount ?: 0
+                }
             },
             onProgress = onProgress,
         )

@@ -3,7 +3,7 @@
 
   # MediDesk
 
-  **Fast, bilingual Android pharmacy counter medicine lookup, live online pricing & generic alternative finder** inspired by **DIMS**, powered by an indexed **77,279-brand multi-source offline catalog** (**65,039** live-linked across **MedEx BD / Arogga BD / MedEasy BD**), and optional **multi-provider AI**.
+  **Fast, bilingual Android pharmacy counter medicine lookup, live online pricing & generic alternative finder** inspired by **DIMS**, powered by an indexed **77,307-brand multi-source offline catalog** (**65,197** live-linked across **MedEx BD / Arogga BD / MedEasy BD**), and optional **multi-provider AI**.
 
   ![Version](https://img.shields.io/badge/version-1.9.0%20(build%209)-12604D?style=flat-square)
   ![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024--37)-0E5A47?style=flat-square)
@@ -29,16 +29,16 @@
 
 ## Features
 
-### 1. Built-In Multi-Source Offline Medicine Database (60,647 Brands)
+### 1. Built-In Multi-Source Offline Medicine Database (77,307 Brands)
 - Works **immediately on first launch** with zero internet connection or API key required.
-- Bundles an indexed SQLite catalog (`app/src/main/assets/medidesk_catalog.db`, 25.78 MB uncompressed) combining **DGDA**, **MedEx BD (Allopathic + Herbal)**, **WSAyan Clinical Monographs**, and **MedEasy BD (OTC & Prescription)**:
-  - **60,647 deduplicated brands** (**59,644 allopathic** + **1,003 herbal**)
-  - **3,317 generic ingredient groups** (**2,716** with indications, **2,697** with dosage)
-  - **558 pharmaceutical manufacturers**
-  - **50,605 brands** with retail unit prices (`৳`, shown by default and toggleable in Settings)
-  - **41,231 brands** with pack size information
+- Bundles an indexed SQLite catalog (`app/src/main/assets/medidesk_catalog.db`, 33.97 MB uncompressed) combining **DGDA**, **MedEx BD (Allopathic + Herbal)**, **Arogga BD v3**, **WSAyan Clinical Monographs**, and **MedEasy BD (OTC & Prescription)**:
+  - **77,307 deduplicated brands** (**76,304 allopathic** + **1,003 herbal**)
+  - **3,761 generic ingredient groups**
+  - **831 pharmaceutical manufacturers**
+  - **70,989 brands** with retail unit prices (`৳`, shown by default and toggleable in Settings)
+  - **67,738 brands** with pack size information
   - **31,512 brands** with official **DGDA DAR** registration numbers
-  - **29,192 brands** pre-linked with direct live `source_url` links for fast single-request refreshes
+  - **65,197 brands** pre-linked with direct live `source_url` links for fast single-request refreshes
 - Includes a one-tap **Update DB** action plus a **Full Multi-Source Database Update** selector in Settings.
 
 ### 2. Multi-Source Live Online Updates (`MedEx BD`, `MedEasy BD`, `Arogga BD` & `Remote JSON`)
@@ -51,7 +51,7 @@
 - **Big-Button Starting Dashboard:** Clean counter action buttons for **Brand Name Search**, **Generic Name Search**, and **Company Search**, plus visible **Search via AI** and **AI Chatbot** options that unlock once an API key is saved.
 - **Brand Search Display:** Shows **Brand Name** large first, **Generic Name** and manufacturer beneath, pricing (`৳`), clinical monograph sections, and a sticky filterable **Alternative Brands** list with **"Show more"** pagination where clicking any alternative opens that brand's detail page.
 - **Generic Search Display:** Shows **Generic Name** large with **only the Medicine List** underneath for rapid generic-to-brand counter dispensing.
-- **Company Search & Catalog Browser:** Search across 512 active pharmaceutical manufacturers, view total medicine & generic counts, and browse a selected company's full catalog with live text filtering, dosage-form filter chips, **A–Z Brand / By Generic** sorting, and pagination.
+- **Company Search & Catalog Browser:** Search across **831 pharmaceutical manufacturers**, view total medicine & generic counts, and browse a selected company's full catalog with live text filtering, dosage-form filter chips, **A–Z Brand / By Generic** sorting, and pagination.
 
 ### 4. Multi-Provider AI Integration (Client-Side BYOK)
 - Supports **OpenRouter**, **Google Gemini**, **OpenAI**, and **Anthropic Claude** — no hardcoded keys. API keys are stored locally on-device via Android DataStore, saved separately per provider so switching providers never loses your keys.
@@ -139,7 +139,7 @@ git push origin v1.7.0
 ```text
 app/src/main/
 ├── assets/
-│   └── medidesk_catalog.db        # Merged & indexed 51k medicine SQLite catalog
+│   └── medidesk_catalog.db        # Merged & indexed 77k+ medicine SQLite catalog
 ├── java/com/example/
 │   ├── MainActivity.kt
 │   ├── data/
