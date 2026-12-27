@@ -189,6 +189,21 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
     private val _catalogSyncProgress = MutableStateFlow<CatalogSyncProgress?>(null)
     private val _isLoadingClinicalGuide = MutableStateFlow(false)
     private val _clinicalGuide = MutableStateFlow<AiClinicalGuidePayload?>(null)
+    private val _selectedCatalogSources = MutableStateFlow(
+        setOf(
+            com.example.data.remote.CatalogDataSource.MEDEX_ALLOPATHIC,
+            com.example.data.remote.CatalogDataSource.MEDEX_HERBAL,
+            com.example.data.remote.CatalogDataSource.AROGGA_BD,
+            com.example.data.remote.CatalogDataSource.MEDEASY_OTC_RX,
+            com.example.data.remote.CatalogDataSource.REMOTE_JSON,
+        ),
+    )
+    val selectedCatalogSources: StateFlow<Set<com.example.data.remote.CatalogDataSource>> =
+        _selectedCatalogSources
+    private val _multiSourceSyncProgress = MutableStateFlow<com.example.data.remote.MultiSourceSyncProgress?>(null)
+    val multiSourceSyncProgress: StateFlow<com.example.data.remote.MultiSourceSyncProgress?> =
+        _multiSourceSyncProgress
+    private var multiSourceSyncJob: kotlinx.coroutines.Job? = null
 
     private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 6)
     val toastEvents: SharedFlow<String> = _toastEvents.asSharedFlow()
@@ -594,8 +609,9 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
         searchJob?.cancel()
 
         val trimmed = newQuery.trim()
-        if (_searchMode.value == SearchMode.COMPANY) {
-            _isSearchModeActive.value = true
+        val isDedicatedPage = _isSearchModeActive.value
+
+        if (isDedicatedPage && _searchMode.value == SearchMode.COMPANY) {
             debounceJob = viewModelScope.launch {
                 delay(120L)
                 loadCompaniesInternal(trimmed)
@@ -608,9 +624,8 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             _aiSearchState.value = AiSearchUiState.Idle
             return
         }
-        _isSearchModeActive.value = true
 
-        if (_searchMode.value == SearchMode.AI_SEARCH) {
+        if (isDedicatedPage && _searchMode.value == SearchMode.AI_SEARCH) {
             // Wait for explicit submit in AI search so we don't fire API calls mid-word
             return
         }
@@ -618,16 +633,26 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
 
         debounceJob = viewModelScope.launch {
             delay(160L)
-            val byGeneric = _searchMode.value == SearchMode.GENERIC
-            val roomCatalogHits = repository.searchRoomCatalog(trimmed, byGeneric = byGeneric, limit = 80)
-            val catalogHits = when (_searchMode.value) {
-                SearchMode.BRAND -> catalogDb.searchByBrand(trimmed, limit = 80)
-                SearchMode.GENERIC -> catalogDb.searchByGeneric(trimmed, limit = 100)
-                SearchMode.COMPANY, SearchMode.AI_SEARCH -> emptyList()
+            val mergedHits = if (!isDedicatedPage) {
+                // Main screen General Search: search across brands, generics, and therapeutic classes
+                val roomBrandHits = repository.searchRoomCatalog(trimmed, byGeneric = false, limit = 60)
+                val roomGenHits = repository.searchRoomCatalog(trimmed, byGeneric = true, limit = 40)
+                val catalogHits = catalogDb.searchVariants(trimmed, limit = 100)
+                (roomBrandHits + roomGenHits + catalogHits)
+                    .distinctBy { "${it.brandName.lowercase()}|${it.strength.lowercase()}|${it.dosageForm.lowercase()}" }
+                    .take(100)
+            } else {
+                val byGeneric = _searchMode.value == SearchMode.GENERIC
+                val roomCatalogHits = repository.searchRoomCatalog(trimmed, byGeneric = byGeneric, limit = 80)
+                val catalogHits = when (_searchMode.value) {
+                    SearchMode.BRAND -> catalogDb.searchByBrand(trimmed, limit = 80)
+                    SearchMode.GENERIC -> catalogDb.searchByGeneric(trimmed, limit = 100)
+                    SearchMode.COMPANY, SearchMode.AI_SEARCH -> emptyList()
+                }
+                (roomCatalogHits + catalogHits)
+                    .distinctBy { "${it.brandName.lowercase()}|${it.strength.lowercase()}|${it.dosageForm.lowercase()}" }
+                    .take(100)
             }
-            val mergedHits = (roomCatalogHits + catalogHits)
-                .distinctBy { "${it.brandName.lowercase()}|${it.strength.lowercase()}|${it.dosageForm.lowercase()}" }
-                .take(100)
             if (mergedHits.isNotEmpty()) {
                 _variantState.value = VariantSearchUiState.Success(
                     CachedVariantQueryResult(
@@ -635,7 +660,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
                         variants = mergedHits,
                         note = null,
                         updatedAt = System.currentTimeMillis(),
-                        sourceModel = if (roomCatalogHits.isNotEmpty()) "Auto-Sync DB" else OfflineCatalogDatabase.OFFLINE_CATALOG_LABEL,
+                        sourceModel = OfflineCatalogDatabase.OFFLINE_CATALOG_LABEL,
                         webGrounded = false,
                         loadedFromCache = true,
                     ),
@@ -670,8 +695,9 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             _searchQuery.value = query
         }
 
-        if (_searchMode.value == SearchMode.COMPANY) {
-            _isSearchModeActive.value = true
+        val isDedicatedPage = _isSearchModeActive.value
+
+        if (isDedicatedPage && _searchMode.value == SearchMode.COMPANY) {
             detailBackStack.clear()
             _detailState.value = DetailUiState.None
             _companyBrowse.update {
@@ -688,28 +714,36 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
 
         if (query.isEmpty()) return
 
-        _isSearchModeActive.value = true
         detailBackStack.clear()
         _detailState.value = DetailUiState.None
         _alternativeFilter.value = ""
 
-        if (_searchMode.value == SearchMode.AI_SEARCH) {
+        if (isDedicatedPage && _searchMode.value == SearchMode.AI_SEARCH) {
             runAiSearch(query)
             return
         }
 
         searchJob = viewModelScope.launch {
             if (!forceRefresh) {
-                val byGeneric = _searchMode.value == SearchMode.GENERIC
-                val roomCatalogHits = repository.searchRoomCatalog(query, byGeneric = byGeneric, limit = 80)
-                val catalogHits = when (_searchMode.value) {
-                    SearchMode.BRAND -> catalogDb.searchByBrand(query, limit = 80)
-                    SearchMode.GENERIC -> catalogDb.searchByGeneric(query, limit = 100)
-                    SearchMode.COMPANY, SearchMode.AI_SEARCH -> emptyList()
+                val mergedHits = if (!isDedicatedPage) {
+                    val roomBrandHits = repository.searchRoomCatalog(query, byGeneric = false, limit = 60)
+                    val roomGenHits = repository.searchRoomCatalog(query, byGeneric = true, limit = 40)
+                    val catalogHits = catalogDb.searchVariants(query, limit = 100)
+                    (roomBrandHits + roomGenHits + catalogHits)
+                        .distinctBy { "${it.brandName.lowercase()}|${it.strength.lowercase()}|${it.dosageForm.lowercase()}" }
+                        .take(100)
+                } else {
+                    val byGeneric = _searchMode.value == SearchMode.GENERIC
+                    val roomCatalogHits = repository.searchRoomCatalog(query, byGeneric = byGeneric, limit = 80)
+                    val catalogHits = when (_searchMode.value) {
+                        SearchMode.BRAND -> catalogDb.searchByBrand(query, limit = 80)
+                        SearchMode.GENERIC -> catalogDb.searchByGeneric(query, limit = 100)
+                        SearchMode.COMPANY, SearchMode.AI_SEARCH -> emptyList()
+                    }
+                    (roomCatalogHits + catalogHits)
+                        .distinctBy { "${it.brandName.lowercase()}|${it.strength.lowercase()}|${it.dosageForm.lowercase()}" }
+                        .take(100)
                 }
-                val mergedHits = (roomCatalogHits + catalogHits)
-                    .distinctBy { "${it.brandName.lowercase()}|${it.strength.lowercase()}|${it.dosageForm.lowercase()}" }
-                    .take(100)
                 if (mergedHits.isNotEmpty()) {
                     _variantState.value = VariantSearchUiState.Success(
                         CachedVariantQueryResult(
@@ -717,7 +751,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
                             variants = mergedHits,
                             note = null,
                             updatedAt = System.currentTimeMillis(),
-                            sourceModel = if (roomCatalogHits.isNotEmpty()) "Auto-Sync DB" else OfflineCatalogDatabase.OFFLINE_CATALOG_LABEL,
+                            sourceModel = OfflineCatalogDatabase.OFFLINE_CATALOG_LABEL,
                             webGrounded = false,
                             loadedFromCache = true,
                         ),
@@ -742,7 +776,7 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
                 }
             }
 
-            // Live internet auto-learn: MedEx BD first, then OpenRouter :online web search fallback
+            // Live internet auto-learn: MedEx BD / Arogga v3 API first, then OpenRouter :online web search fallback
             _variantState.value = VariantSearchUiState.Loading(query)
             when (val online = repository.searchLiveOnlineBrands(query)) {
                 is LiveFetchResult.Success -> {
@@ -1798,6 +1832,8 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             genericCount = verified.genericCount,
             companyCount = verified.companyCount,
             liveUpdatedCount = verified.liveUpdatedBrandsCount,
+            sourceUrlCount = verified.sourceUrlLinkedCount,
+            herbalBrandCount = verified.herbalBrandsCount,
         )
         _catalogStats.value = stats
 
@@ -1868,6 +1904,73 @@ class MediDeskViewModel(application: Application) : AndroidViewModel(application
             _toastEvents.tryEmit(msg)
         }
         _isSyncingDb.value = false
+    }
+
+    fun toggleCatalogSource(source: com.example.data.remote.CatalogDataSource) {
+        val current = _selectedCatalogSources.value
+        val next = if (source in current && current.size > 1) {
+            current - source
+        } else {
+            current + source
+        }
+        _selectedCatalogSources.value = next
+    }
+
+    fun startFullMultiSourceSync(repoOverride: String? = null) {
+        if (_isSyncingDb.value) return
+        val sources = _selectedCatalogSources.value
+        if (sources.isEmpty()) return
+        val repo = (repoOverride ?: settingsState.value.githubRepo).trim()
+        val remoteUrl = settingsState.value.remoteCatalogUrl.trim().ifBlank {
+            "https://raw.githubusercontent.com/$repo/main/data/medicines.json"
+        }
+        _isSyncingDb.value = true
+        multiSourceSyncJob = viewModelScope.launch {
+            try {
+                val finalProgress = repository.runMultiSourceCatalogSync(
+                    sources = sources,
+                    remoteUrl = remoteUrl,
+                    onProgress = { progress -> _multiSourceSyncProgress.value = progress },
+                )
+                _multiSourceSyncProgress.value = finalProgress
+                val verified = runFullDatabaseVerification(silent = true)
+                _catalogStats.value = CatalogStats(
+                    brandCount = verified.brandCount,
+                    genericCount = verified.genericCount,
+                    companyCount = verified.companyCount,
+                    liveUpdatedCount = verified.liveUpdatedBrandsCount,
+                    sourceUrlCount = verified.sourceUrlLinkedCount,
+                    herbalBrandCount = verified.herbalBrandsCount,
+                )
+                _toastEvents.tryEmit(finalProgress.statusMessage)
+            } finally {
+                _isSyncingDb.value = false
+                multiSourceSyncJob = null
+            }
+        }
+    }
+
+    fun pauseOrResumeMultiSourceSync() {
+        val current = _multiSourceSyncProgress.value ?: return
+        if (current.isPaused) {
+            repository.resumeMultiSourceSync()
+            _multiSourceSyncProgress.value = current.copy(isPaused = false)
+        } else {
+            repository.pauseMultiSourceSync()
+            _multiSourceSyncProgress.value = current.copy(isPaused = true)
+        }
+    }
+
+    fun cancelMultiSourceSync() {
+        repository.cancelMultiSourceSync()
+        multiSourceSyncJob?.cancel()
+        multiSourceSyncJob = null
+        _isSyncingDb.value = false
+        _multiSourceSyncProgress.value = _multiSourceSyncProgress.value?.copy(
+            isCancelled = true,
+            isPaused = false,
+            statusMessage = "Database update cancelled.",
+        )
     }
 
     fun updateAiModelsNow(

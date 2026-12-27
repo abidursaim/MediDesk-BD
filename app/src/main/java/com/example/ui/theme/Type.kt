@@ -44,7 +44,7 @@ fun buildMediDeskTypography(
 ): Typography {
     val displayFamily = if (useBengaliFont) NotoSansBengaliFamily else PlusJakartaSansFamily
     val bodyFamily = if (useBengaliFont) NotoSansBengaliFamily else InterFamily
-    val boost = if (useBengaliFont) 3f else 0f
+    val boost = if (useBengaliFont) 4f else 0f
     val s = fontScaleMode.scaleFactor
 
     return Typography(
@@ -52,75 +52,85 @@ fun buildMediDeskTypography(
             fontFamily = displayFamily,
             fontWeight = FontWeight.Bold,
             fontSize = (28f * s).sp,
-            lineHeight = ((34f + boost) * s).sp,
-            letterSpacing = (-0.3).sp,
+            lineHeight = ((36f + boost) * s).sp,
+            letterSpacing = (-0.25).sp,
         ),
         headlineMedium = TextStyle(
             fontFamily = displayFamily,
             fontWeight = FontWeight.Bold,
             fontSize = (22f * s).sp,
-            lineHeight = ((28f + boost) * s).sp,
+            lineHeight = ((30f + boost) * s).sp,
             letterSpacing = (-0.2).sp,
         ),
         headlineSmall = TextStyle(
             fontFamily = displayFamily,
             fontWeight = FontWeight.Bold,
             fontSize = (19f * s).sp,
-            lineHeight = ((25f + boost) * s).sp,
+            lineHeight = ((27f + boost) * s).sp,
+            letterSpacing = (-0.1).sp,
         ),
         titleLarge = TextStyle(
             fontFamily = displayFamily,
             fontWeight = FontWeight.SemiBold,
             fontSize = (18f * s).sp,
-            lineHeight = ((24f + boost) * s).sp,
+            lineHeight = ((26f + boost) * s).sp,
+            letterSpacing = (-0.05).sp,
         ),
         titleMedium = TextStyle(
             fontFamily = displayFamily,
             fontWeight = FontWeight.SemiBold,
             fontSize = (16f * s).sp,
-            lineHeight = ((22f + boost) * s).sp,
+            lineHeight = ((24f + boost) * s).sp,
+            letterSpacing = 0.0.sp,
         ),
         titleSmall = TextStyle(
             fontFamily = bodyFamily,
             fontWeight = FontWeight.SemiBold,
             fontSize = (14f * s).sp,
-            lineHeight = ((20f + boost) * s).sp,
+            lineHeight = ((21f + boost) * s).sp,
+            letterSpacing = 0.05.sp,
         ),
         bodyLarge = TextStyle(
             fontFamily = bodyFamily,
             fontWeight = FontWeight.Normal,
             fontSize = (16f * s).sp,
-            lineHeight = ((24f + boost) * s).sp,
+            lineHeight = ((25f + boost) * s).sp,
+            letterSpacing = 0.08.sp,
         ),
         bodyMedium = TextStyle(
             fontFamily = bodyFamily,
             fontWeight = FontWeight.Normal,
             fontSize = (15f * s).sp,
-            lineHeight = ((22f + boost) * s).sp,
+            lineHeight = ((23f + boost) * s).sp,
+            letterSpacing = 0.1.sp,
         ),
         bodySmall = TextStyle(
             fontFamily = bodyFamily,
             fontWeight = FontWeight.Normal,
             fontSize = (13f * s).sp,
-            lineHeight = ((19f + boost) * s).sp,
+            lineHeight = ((20f + boost) * s).sp,
+            letterSpacing = 0.12.sp,
         ),
         labelLarge = TextStyle(
             fontFamily = bodyFamily,
             fontWeight = FontWeight.SemiBold,
             fontSize = (14f * s).sp,
-            lineHeight = ((20f + boost) * s).sp,
+            lineHeight = ((21f + boost) * s).sp,
+            letterSpacing = 0.1.sp,
         ),
         labelMedium = TextStyle(
             fontFamily = bodyFamily,
             fontWeight = FontWeight.Medium,
             fontSize = (12f * s).sp,
-            lineHeight = ((17f + boost) * s).sp,
+            lineHeight = ((18f + boost) * s).sp,
+            letterSpacing = 0.18.sp,
         ),
         labelSmall = TextStyle(
-            fontFamily = if (useBengaliFont) NotoSansBengaliFamily else JetBrainsMonoFamily,
+            fontFamily = bodyFamily,
             fontWeight = FontWeight.Medium,
-            fontSize = (11f * s).sp,
-            lineHeight = ((15f + boost) * s).sp,
+            fontSize = (11.5f * s).sp,
+            lineHeight = ((16f + boost) * s).sp,
+            letterSpacing = 0.2.sp,
         ),
     )
 }

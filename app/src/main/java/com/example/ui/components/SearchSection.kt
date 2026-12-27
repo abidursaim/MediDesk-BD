@@ -103,7 +103,7 @@ import com.example.ui.viewmodel.VariantSearchUiState
 import java.text.NumberFormat
 import java.util.Locale
 
-private val QUICK_BRAND_EXAMPLES = listOf(
+internal val QUICK_BRAND_EXAMPLES = listOf(
     "Monas",
     "Napa",
     "Seclo",
@@ -113,7 +113,7 @@ private val QUICK_BRAND_EXAMPLES = listOf(
     "Maxpro",
 )
 
-private val QUICK_GENERIC_EXAMPLES = listOf(
+internal val QUICK_GENERIC_EXAMPLES = listOf(
     "Montelukast",
     "Paracetamol",
     "Omeprazole",
@@ -123,7 +123,7 @@ private val QUICK_GENERIC_EXAMPLES = listOf(
     "Metformin",
 )
 
-private val QUICK_COMPANY_EXAMPLES = listOf(
+internal val QUICK_COMPANY_EXAMPLES = listOf(
     "Square",
     "Beximco",
     "Incepta",
@@ -134,14 +134,14 @@ private val QUICK_COMPANY_EXAMPLES = listOf(
     "Eskayef",
 )
 
-private val QUICK_AI_EXAMPLES_EN = listOf(
+internal val QUICK_AI_EXAMPLES_EN = listOf(
     "Fever & headache",
     "Acidity / GERD",
     "Monas 10 mg",
     "Dry cough",
 )
 
-private val QUICK_AI_EXAMPLES_BN = listOf(
+internal val QUICK_AI_EXAMPLES_BN = listOf(
     "জ্বর ও মাথাব্যথা",
     "গ্যাস্ট্রিক ও অ্যাসিডিটি",
     "Monas 10 mg",
@@ -919,7 +919,7 @@ fun SearchHeaderAndResults(
 }
 
 @Composable
-private fun DashboardBigActionGrid(
+internal fun DashboardBigActionGrid(
     companyCount: Int,
     hasAiEnabled: Boolean,
     onBrandSearch: () -> Unit,
@@ -1113,13 +1113,13 @@ private fun BigDashboardButton(
         onClick = onClick,
         enabled = enabled,
         color = resolvedSurface,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(22.dp),
         border = BorderStroke(
-            width = 1.dp,
-            color = if (enabled) semantic.cardBorder else semantic.subtleDivider,
+            width = 0.8.dp,
+            color = if (enabled) semantic.cardBorder.copy(alpha = 0.82f) else semantic.subtleDivider,
         ),
         tonalElevation = if (enabled && semantic.isDark) 1.dp else 0.dp,
-        shadowElevation = if (enabled && !semantic.isDark) 2.dp else 0.dp,
+        shadowElevation = if (enabled && !semantic.isDark) 1.dp else 0.dp,
         modifier = modifier
             .fillMaxWidth()
             .testTag(testTag),
@@ -1176,7 +1176,7 @@ private fun BigDashboardButton(
                     )
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
@@ -1259,10 +1259,10 @@ private fun CompanyDashboardButton(
     Surface(
         onClick = onClick,
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, semantic.cardBorder),
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(0.8.dp, semantic.cardBorder.copy(alpha = 0.82f)),
         tonalElevation = if (semantic.isDark) 1.dp else 0.dp,
-        shadowElevation = if (semantic.isDark) 0.dp else 2.dp,
+        shadowElevation = if (semantic.isDark) 0.dp else 1.dp,
         modifier = modifier
             .fillMaxWidth()
             .testTag(testTag),
@@ -1295,14 +1295,14 @@ private fun CompanyDashboardButton(
             }
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
@@ -1370,30 +1370,30 @@ internal fun VariantRow(
                 style = if (sortByGeneric) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (subtitle.isNotBlank()) {
                 Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
 
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(10.dp))
         if (showPrices && priceBreakdown != null && priceBreakdown.hasAnyPrice) {
             Column(
                 horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                    shape = RoundedCornerShape(9.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f),
+                    shape = RoundedCornerShape(10.dp),
                 ) {
                     Text(
                         text = priceBreakdown.primaryDisplay,
@@ -1484,9 +1484,10 @@ fun QuickAccessSection(
             items.forEachIndexed { idx, record ->
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, semantic.cardBorder),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(0.8.dp, semantic.cardBorder.copy(alpha = 0.85f)),
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clickable { onItemClick(record) }
                         .testTag("quick_record_$idx"),
                 ) {
@@ -1497,7 +1498,7 @@ fun QuickAccessSection(
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
                     )
                 }
             }

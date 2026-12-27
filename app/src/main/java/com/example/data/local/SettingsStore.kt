@@ -48,7 +48,7 @@ data class SyncMetadata(
     val lastAppUpdateCheckAt: Long = 0L,
     val lastDbUpdateCheckAt: Long = 0L,
     val lastAiModelUpdateAt: Long = 0L,
-    val remoteDbVersion: String = "Bundled 51k DB",
+    val remoteDbVersion: String = "Bundled 77k+ DB",
     val lastFullCatalogSyncAt: Long = 0L,
 )
 
@@ -209,7 +209,7 @@ class SettingsStore(context: Context) {
             lastAppUpdateCheckAt = prefs[Keys.LAST_APP_CHECK_AT] ?: 0L,
             lastDbUpdateCheckAt = prefs[Keys.LAST_DB_CHECK_AT] ?: 0L,
             lastAiModelUpdateAt = prefs[Keys.LAST_AI_UPDATE_AT] ?: 0L,
-            remoteDbVersion = prefs[Keys.REMOTE_DB_VERSION] ?: "Bundled 51k DB",
+            remoteDbVersion = prefs[Keys.REMOTE_DB_VERSION] ?: "Bundled 77k+ DB",
             lastFullCatalogSyncAt = prefs[Keys.LAST_FULL_CATALOG_SYNC_AT] ?: 0L,
         )
     }

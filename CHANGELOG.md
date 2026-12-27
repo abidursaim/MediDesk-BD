@@ -4,6 +4,37 @@ All notable changes to **MediDesk** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] - 2026-12-27
+
+### Added
+- **77,279-Brand Multi-Source Offline Catalog (`CATALOG_VERSION = 3`)**: Enriched `app/src/main/assets/medidesk_catalog.db` (33.93 MB, verified `PRAGMA quick_check = ok`) using smart offline DGDA fuzzy linking and the **Arogga BD v3 JSON API**:
+  - **77,279 total brands** (+16,632 new Arogga entries), **3,760 generics**, **831 companies**, and **1,003 herbal brands**
+  - **65,039 live-linked brands (84.2%)**: **38,370** MedEx BD, **23,191** Arogga BD v3 API, and **3,478** MedEasy BD (up from 29,192 / 48.1%)
+  - **70,934 priced brands (91.8%)** (up from 50,605)
+- **Arogga BD v3 Live API Integration**: Added `AroggaV3ApiParser`, direct `_product_id` JSON fast path (~120ms), Bengali medicine name metadata, and selectable **Arogga BD API** source inside `MultiSourceCatalogUpdater`.
+- **Dedicated Responsive Search Pages**: Split **Brand Search**, **Generic Search**, **Company Search**, and **AI Search** into separate, focused pages (`DedicatedSearchPages.kt`) with tailored top bars, clean back navigation, and responsive 1-column/2-column grids on phones, foldables, and tablets.
+
+### Changed
+- **Stronger Per-Medicine Live Refresh**: Upgraded `LiveMedicineCatalogClient` with smart DGDA brand/strength normalization (unit conversions like `1 g == 1000 mg`, `0.9% == 9 mg/ml`, sorted combo strengths, generic safety guard), multi-source cascade (**Arogga v3 API → MedEx BD → MedEasy BD → Arogga JSON-LD**), and automatic cross-source price enrichment when a MedEx/MedEasy monograph has no price.
+- **Version Bump**: Incremented version to `1.9.0` (`versionCode = 9`).
+
+## [1.8.0] - 2026-12-27
+
+### Added
+- **Expanded Multi-Source Offline Catalog (60,647 Brands)**: Enriched `app/src/main/assets/medidesk_catalog.db` (`CATALOG_VERSION = 2`, 25.78 MB uncompressed, verified `PRAGMA quick_check = ok`) across **DGDA**, **MedEx BD Allopathic**, **MedEx BD Herbal**, **WSAyan**, and **MedEasy BD OTC/Rx**:
+  - **60,647 brands** (+9,502 new), including **1,003 herbal brands**
+  - **3,317 generics** (**2,716** with indications, **2,697** with dosage) and **558 companies**
+  - **50,605 priced brands** (10,234 prices updated/filled), **41,231 pack info**, and **31,512 DGDA DAR**
+  - **29,192 brands** pre-linked with direct live HTTPS `source_url` entries
+- **MedEasy BD & Arogga BD Live Parsers**: Added `MedEasyJsonParser` (`__NEXT_DATA__` structured pricing & full monographs) and `AroggaJsonLdParser` (`schema.org/Product` JSON-LD retail prices) alongside enhanced `MedExHtmlParser` (`data-price` attribute fallback, `brand-card` and generic-index parsers, HTTPS URL normalization).
+- **Selectable Full-Database Updater**: Added `MultiSourceCatalogUpdater` and a Settings UI card allowing users to choose **MedEx Allopathic**, **MedEx Herbal**, **MedEasy OTC/Rx**, and **Remote JSON**, with live progress, **Pause / Resume**, **Cancel**, and protection for manually verified prices.
+- **Database Verification Coverage Metrics**: Added **Live Links** (`sourceUrlLinkedCount`) and **Herbal** (`herbalBrandsCount`) pills to the Verified Database card in Settings.
+
+### Changed
+- **Direct Single-Request Live Refresh**: `MediDeskRepository.refreshLiveMedicineOnline` now resolves pre-linked `source_url` values from `OfflineCatalogDatabase` before falling back to search queries, MedEasy slug lookup, and Arogga retail price lookup—eliminating search failures across tens of thousands of brands.
+- **Thread-Safe Asset Extraction**: Switched `OfflineCatalogDatabase` locking to a shared companion `Mutex`, bumped `CATALOG_VERSION = 2`, used `NO_LOCALIZED_COLLATORS` on read-only opens, and added safe copy fallback when replacing the catalog file.
+- **Version Bump**: Incremented version to `1.8.0` (`versionCode = 8`).
+
 ## [1.7.0] - 2026-12-26
 
 ### Added

@@ -3,9 +3,9 @@
 
   # MediDesk
 
-  **Fast, bilingual Android pharmacy counter medicine lookup, live online pricing & generic alternative finder** inspired by **DIMS**, powered by an indexed **51,145-brand offline catalog**, **live MedEx BD online updates**, and optional **multi-provider AI**.
+  **Fast, bilingual Android pharmacy counter medicine lookup, live online pricing & generic alternative finder** inspired by **DIMS**, powered by an indexed **77,279-brand multi-source offline catalog** (**65,039** live-linked across **MedEx BD / Arogga BD / MedEasy BD**), and optional **multi-provider AI**.
 
-  ![Version](https://img.shields.io/badge/version-1.7.0%20(build%207)-12604D?style=flat-square)
+  ![Version](https://img.shields.io/badge/version-1.9.0%20(build%209)-12604D?style=flat-square)
   ![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024--37)-0E5A47?style=flat-square)
   ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose%20%2B%20M3-1E6B56?style=flat-square)
   ![License](https://img.shields.io/badge/license-MIT-486059?style=flat-square)
@@ -29,22 +29,23 @@
 
 ## Features
 
-### 1. Built-In Offline Medicine Database (51,145+ Brands)
+### 1. Built-In Multi-Source Offline Medicine Database (60,647 Brands)
 - Works **immediately on first launch** with zero internet connection or API key required.
-- Bundles an indexed SQLite catalog (`app/src/main/assets/medidesk_catalog.db`, ~3.5 MB compressed inside the APK):
-  - **51,145 deduplicated human allopathic brands**
-  - **2,688 generic ingredient groups**
-  - **526 pharmaceutical manufacturers**
-  - **38,800 brands** linked with clinical indications, adult/pediatric dosing, pregnancy category, side effects, and contraindications
-  - **40,689 brands** with retail unit prices (`৳`, shown by default and toggleable in Settings)
+- Bundles an indexed SQLite catalog (`app/src/main/assets/medidesk_catalog.db`, 25.78 MB uncompressed) combining **DGDA**, **MedEx BD (Allopathic + Herbal)**, **WSAyan Clinical Monographs**, and **MedEasy BD (OTC & Prescription)**:
+  - **60,647 deduplicated brands** (**59,644 allopathic** + **1,003 herbal**)
+  - **3,317 generic ingredient groups** (**2,716** with indications, **2,697** with dosage)
+  - **558 pharmaceutical manufacturers**
+  - **50,605 brands** with retail unit prices (`৳`, shown by default and toggleable in Settings)
+  - **41,231 brands** with pack size information
   - **31,512 brands** with official **DGDA DAR** registration numbers
-- Includes a one-tap **Update DB** action directly on the starting **Dashboard** header plus auto-sync settings.
+  - **29,192 brands** pre-linked with direct live `source_url` links for fast single-request refreshes
+- Includes a one-tap **Update DB** action plus a **Full Multi-Source Database Update** selector in Settings.
 
-### 2. Live Online Medicine Data & Price Updates (`MedEx BD`)
-- **Up-to-Date Anytime — No AI Key Required:** Refresh any medicine directly from its detail screen using the live refresh button, or sync priority/bookmarked medicines via **Update DB**.
+### 2. Multi-Source Live Online Updates (`MedEx BD`, `MedEasy BD`, `Arogga BD` & `Remote JSON`)
+- **Up-to-Date Anytime — No AI Key Required:** Refresh any medicine directly from its detail screen using pre-linked URLs first (with automatic MedEx search, **MedEasy BD** `__NEXT_DATA__` monograph & price lookup, and **Arogga BD** retail price fallback).
+- **Selectable Full-Database Updater:** In **Settings**, choose any combination of **MedEx Allopathic**, **MedEx Herbal**, **MedEasy OTC/Rx**, and **Remote JSON** to update the full offline catalog with live progress, **Pause / Resume**, and **Cancel** controls. Manually verified pharmacist prices are always preserved.
 - **Complete Live Monographs:** Pulls unit retail price, multi-pack pricing (including `NxM` notation such as `Xyflo 10 mg Tablet` at `৳ 19.20/pc` and `3 x 10: ৳ 576.00`), manufacturer, DGDA DAR, generic, indications, adult/pediatric dosing, mode of action, drug interactions, precautions, contraindications, side effects, pregnancy & lactation, overdose effects, storage conditions, and equivalent alternate brands.
-- **Persistent Local Sync:** Stores live updates directly in the writable local SQLite catalog (`last_online_updated_at`, `source_url`, `overdose_effects`, `storage_conditions`), displays a **MedEx Live** badge with timestamp and source link, tracks live-updated brand counts on the search header, and preserves saved bookmarks.
-- **Live Search Fallback:** Automatically checks live online results when a searched brand is missing from the local catalog before falling back to AI.
+- **Persistent Local Sync:** Stores live updates directly in the writable local SQLite catalog (`last_online_updated_at`, `source_url`, `overdose_effects`, `storage_conditions`), displays the live source badge (`MedEx BD` / `MedEasy BD` / `Arogga BD`) with timestamp and source link, tracks live-updated and linked brand counts, and preserves saved bookmarks.
 
 ### 3. Clear Dashboard & Tailored Brand / Generic / Company Lookup
 - **Big-Button Starting Dashboard:** Clean counter action buttons for **Brand Name Search**, **Generic Name Search**, and **Company Search**, plus visible **Search via AI** and **AI Chatbot** options that unlock once an API key is saved.
@@ -84,7 +85,7 @@
 This repository includes an automated workflow at [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) for versioned APK artifacts and GitHub Releases.
 
 ### Automatic Versioned Releases & Artifacts
-1. Update `versionCode` and `versionName` in `app/build.gradle.kts` (currently `versionCode = 7`, `versionName = "1.7.0"`).
+1. Update `versionCode` and `versionName` in `app/build.gradle.kts` (currently `versionCode = 9`, `versionName = "1.9.0"`).
 2. Push to `main` / `master` or trigger **Actions → Build & Release MediDesk APK → Run workflow**.
 3. The workflow builds the APK, runs unit & Robolectric tests, verifies the APK signature, outputs **`MediDesk-v<version>.apk`** (and **`MediDesk-v<version>-release.apk`** when release signing secrets are set) alongside `SHA256SUMS.txt`, uploads the workflow artifact, and publishes the versioned **`v<version>` GitHub Release**.
 4. Pull Requests build, test, and upload artifacts without modifying Releases.

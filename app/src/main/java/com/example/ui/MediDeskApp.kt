@@ -84,19 +84,21 @@ import com.example.data.remote.ApkUpdateManager
 import com.example.ui.components.AboutDeveloperDialog
 import com.example.ui.components.AiChatbotScreen
 import com.example.ui.components.AppUpdateConflictDialog
+import com.example.ui.components.DedicatedAiSearchPage
+import com.example.ui.components.DedicatedBrandSearchPage
+import com.example.ui.components.DedicatedCompanySearchPage
+import com.example.ui.components.DedicatedDashboardHome
+import com.example.ui.components.DedicatedGenericSearchPage
 import com.example.ui.components.DisclaimerFooter
 import com.example.ui.components.MediDeskTopBar
 import com.example.ui.components.MedicineDetailView
-import com.example.ui.components.SearchHeaderAndResults
 import com.example.ui.components.SettingsDialog
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.theme.BookmarkGold
 import com.example.ui.theme.LocalMediDeskColors
 import com.example.ui.theme.MediDeskTheme
-import com.example.ui.viewmodel.AiSearchUiState
 import com.example.ui.viewmodel.DetailUiState
 import com.example.ui.viewmodel.MediDeskViewModel
-import com.example.ui.viewmodel.VariantSearchUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -108,6 +110,10 @@ import java.util.Locale
 
 private enum class ActiveDestination {
     DASHBOARD,
+    BRAND_SEARCH,
+    GENERIC_SEARCH,
+    COMPANY_SEARCH,
+    AI_SEARCH,
     CHATBOT,
     DETAIL,
 }
@@ -240,24 +246,26 @@ fun MediDeskApp(
     val destination = when {
         isViewingDetail -> ActiveDestination.DETAIL
         uiState.isChatbotOpen -> ActiveDestination.CHATBOT
+        uiState.isSearchModeActive -> when (uiState.searchMode) {
+            SearchMode.BRAND -> ActiveDestination.BRAND_SEARCH
+            SearchMode.GENERIC -> ActiveDestination.GENERIC_SEARCH
+            SearchMode.COMPANY -> ActiveDestination.COMPANY_SEARCH
+            SearchMode.AI_SEARCH -> ActiveDestination.AI_SEARCH
+        }
         else -> ActiveDestination.DASHBOARD
     }
-    val hasSelectedCompany = destination == ActiveDestination.DASHBOARD &&
-        uiState.searchMode == SearchMode.COMPANY &&
+    val hasSelectedCompany = destination == ActiveDestination.COMPANY_SEARCH &&
         uiState.companyBrowse.selectedCompany != null
-    val hasActiveSubSearch = destination == ActiveDestination.DASHBOARD && (
-        uiState.searchMode == SearchMode.COMPANY ||
-            uiState.searchQuery.isNotBlank() ||
-            uiState.variantState !is VariantSearchUiState.Idle ||
-            uiState.aiSearchState !is AiSearchUiState.Idle
-        )
+    val hasGeneralSearchHome = destination == ActiveDestination.DASHBOARD &&
+        (uiState.searchQuery.isNotBlank() || uiState.variantState !is com.example.ui.viewmodel.VariantSearchUiState.Idle)
 
-    BackHandler(enabled = destination != ActiveDestination.DASHBOARD || hasActiveSubSearch) {
+    BackHandler(enabled = destination != ActiveDestination.DASHBOARD || hasGeneralSearchHome) {
         when {
             destination == ActiveDestination.DETAIL -> viewModel.navigateBackFromDetail()
             destination == ActiveDestination.CHATBOT -> viewModel.closeChatbot()
             hasSelectedCompany -> viewModel.clearSelectedCompany()
-            hasActiveSubSearch -> viewModel.returnToDashboardHome()
+            hasGeneralSearchHome -> viewModel.clearSearch()
+            else -> viewModel.returnToDashboardHome()
         }
     }
 
@@ -288,8 +296,27 @@ fun MediDeskApp(
                     )
                 },
                 topBar = {
+                    val strings = LocalStrings.current
+                    val topBarTitle = when (destination) {
+                        ActiveDestination.DASHBOARD -> null
+                        ActiveDestination.BRAND_SEARCH -> strings.actionBrandSearchTitle
+                        ActiveDestination.GENERIC_SEARCH -> strings.actionGenericSearchTitle
+                        ActiveDestination.COMPANY_SEARCH -> uiState.companyBrowse.selectedCompany?.name ?: strings.actionCompanySearchTitle
+                        ActiveDestination.AI_SEARCH -> strings.actionAiSearchTitle
+                        ActiveDestination.CHATBOT -> strings.chatbotTitle
+                        ActiveDestination.DETAIL -> (uiState.detailState as? DetailUiState.Success)?.record?.detail?.searchedBrand ?: strings.appName
+                    }
+                    val topBarSubtitle = when (destination) {
+                        ActiveDestination.BRAND_SEARCH -> if (uiState.catalogStats.brandCount > 0) "${uiState.catalogStats.brandCount} brands" else null
+                        ActiveDestination.GENERIC_SEARCH -> if (uiState.catalogStats.genericCount > 0) "${uiState.catalogStats.genericCount} generics" else null
+                        ActiveDestination.COMPANY_SEARCH -> uiState.companyBrowse.selectedCompany?.let { "${it.brandCount} products" }
+                            ?: if (uiState.catalogStats.companyCount > 0) "${uiState.catalogStats.companyCount} companies" else null
+                        ActiveDestination.AI_SEARCH -> if (uiState.settings.hasApiKey) uiState.settings.aiProvider.displayName else null
+                        ActiveDestination.DETAIL -> (uiState.detailState as? DetailUiState.Success)?.record?.detail?.genericName?.takeIf { it.isNotBlank() }
+                        else -> null
+                    }
                     MediDeskTopBar(
-                        showBackButton = destination != ActiveDestination.DASHBOARD || hasActiveSubSearch,
+                        showBackButton = destination != ActiveDestination.DASHBOARD,
                         onBackClick = {
                             when {
                                 destination == ActiveDestination.DETAIL -> viewModel.navigateBackFromDetail()
@@ -303,6 +330,8 @@ fun MediDeskApp(
                         onToggleTheme = { viewModel.toggleQuickDarkMode(isDark) },
                         onToggleLanguage = { viewModel.toggleQuickLanguage(uiState.settings.language) },
                         onOpenSettings = { viewModel.openSettings() },
+                        title = topBarTitle,
+                        subtitle = topBarSubtitle,
                     )
                 },
                 bottomBar = {
@@ -331,7 +360,6 @@ fun MediDeskApp(
                         .then(contentBottomModifier),
                 ) {
                     val isWideScreen = maxWidth >= 840.dp
-                    val searchScrollState = rememberScrollState()
                     val activeDetailKey = (uiState.detailState as? DetailUiState.Success)?.record?.cacheKey
 
                     Row(modifier = Modifier.fillMaxSize()) {
@@ -416,7 +444,7 @@ fun MediDeskApp(
                                             onOpenSettings = { viewModel.openSettings() },
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .widthIn(max = 820.dp),
+                                                .widthIn(max = 880.dp),
                                         )
                                     }
 
@@ -424,44 +452,32 @@ fun MediDeskApp(
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .widthIn(max = 820.dp)
-                                                .verticalScroll(searchScrollState)
+                                                .widthIn(max = 920.dp)
+                                                .verticalScroll(rememberScrollState())
                                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                                             verticalArrangement = Arrangement.spacedBy(14.dp),
                                         ) {
-                                            SearchHeaderAndResults(
+                                            DedicatedDashboardHome(
                                                 query = uiState.searchQuery,
-                                                searchMode = uiState.searchMode,
-                                                searchFocusSignal = uiState.searchFocusSignal,
                                                 variantState = uiState.variantState,
-                                                aiSearchState = uiState.aiSearchState,
-                                                companyBrowseState = uiState.companyBrowse,
+                                                settings = uiState.settings,
                                                 catalogStats = uiState.catalogStats,
                                                 recentMedicines = uiState.recentMedicines,
                                                 bookmarkedMedicines = uiState.bookmarkedMedicines,
-                                                settings = uiState.settings,
+                                                hasApiKey = uiState.settings.hasApiKey,
                                                 appUpdateInfo = uiState.appUpdateInfo,
                                                 appUpdateDownloadState = uiState.appUpdateDownloadState,
                                                 isSyncingDb = uiState.isSyncingDb,
                                                 isDownloadingInitialCatalog = uiState.isDownloadingInitialCatalog,
                                                 catalogSyncProgress = uiState.catalogSyncProgress,
                                                 showQuickAccessStrip = !isWideScreen,
-                                                onSelectDashboardAction = { viewModel.selectDashboardAction(it) },
-                                                onOpenChatbot = { viewModel.openChatbot() },
                                                 onQueryChange = { viewModel.onSearchQueryChanged(it) },
                                                 onSubmitSearch = { q, refresh -> viewModel.submitSearch(q, refresh) },
                                                 onSearchLiveMarketPrice = { q -> viewModel.searchLiveMarketPrice(q) },
                                                 onClearSearch = { viewModel.clearSearch() },
                                                 onSelectVariant = { viewModel.selectVariant(it) },
-                                                onSelectCompany = { viewModel.selectCompany(it) },
-                                                onClearSelectedCompany = { viewModel.clearSelectedCompany() },
-                                                onCompanyMedicineFilterChange = { viewModel.onCompanyMedicineFilterChanged(it) },
-                                                onSelectCompanyDosageForm = { viewModel.selectCompanyDosageForm(it) },
-                                                onToggleCompanySortByGeneric = { viewModel.toggleCompanySortByGeneric() },
-                                                onShowMoreCompanies = { viewModel.showMoreCompanies() },
-                                                onShowAllCompanies = { viewModel.showAllCompanies() },
-                                                onLoadMoreCompanyMedicines = { viewModel.loadMoreCompanyMedicines() },
-                                                onOpenGuidedMedicine = { viewModel.openGuidedMedicineDetail(it) },
+                                                onSelectDashboardAction = { viewModel.selectDashboardAction(it) },
+                                                onOpenChatbot = { viewModel.openChatbot() },
                                                 onOpenCachedRecord = { viewModel.openCachedRecord(it) },
                                                 onOpenSettings = { viewModel.openSettings() },
                                                 onSyncDbNow = { viewModel.syncDatabaseNow() },
@@ -476,6 +492,114 @@ fun MediDeskApp(
                                             Spacer(modifier = Modifier.height(10.dp))
                                         }
                                     }
+
+                                    ActiveDestination.BRAND_SEARCH -> {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .widthIn(max = 920.dp)
+                                                .verticalScroll(rememberScrollState())
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                                        ) {
+                                            DedicatedBrandSearchPage(
+                                                query = uiState.searchQuery,
+                                                searchFocusSignal = uiState.searchFocusSignal,
+                                                variantState = uiState.variantState,
+                                                settings = uiState.settings,
+                                                brandCount = uiState.catalogStats.brandCount,
+                                                onQueryChange = { viewModel.onSearchQueryChanged(it) },
+                                                onSubmitSearch = { q, refresh -> viewModel.submitSearch(q, refresh) },
+                                                onSearchLiveMarketPrice = { q -> viewModel.searchLiveMarketPrice(q) },
+                                                onClearSearch = { viewModel.clearSearch() },
+                                                onSelectVariant = { viewModel.selectVariant(it) },
+                                                onOpenSettings = { viewModel.openSettings() },
+                                            )
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                        }
+                                    }
+
+                                    ActiveDestination.GENERIC_SEARCH -> {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .widthIn(max = 920.dp)
+                                                .verticalScroll(rememberScrollState())
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                                        ) {
+                                            DedicatedGenericSearchPage(
+                                                query = uiState.searchQuery,
+                                                searchFocusSignal = uiState.searchFocusSignal,
+                                                variantState = uiState.variantState,
+                                                settings = uiState.settings,
+                                                genericCount = uiState.catalogStats.genericCount,
+                                                onQueryChange = { viewModel.onSearchQueryChanged(it) },
+                                                onSubmitSearch = { q, refresh -> viewModel.submitSearch(q, refresh) },
+                                                onSearchLiveMarketPrice = { q -> viewModel.searchLiveMarketPrice(q) },
+                                                onClearSearch = { viewModel.clearSearch() },
+                                                onSelectVariant = { viewModel.selectVariant(it) },
+                                                onOpenSettings = { viewModel.openSettings() },
+                                            )
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                        }
+                                    }
+
+                                    ActiveDestination.COMPANY_SEARCH -> {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .widthIn(max = 920.dp)
+                                                .verticalScroll(rememberScrollState())
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                                        ) {
+                                            DedicatedCompanySearchPage(
+                                                query = uiState.searchQuery,
+                                                searchFocusSignal = uiState.searchFocusSignal,
+                                                companyBrowseState = uiState.companyBrowse,
+                                                companyCount = uiState.catalogStats.companyCount,
+                                                showPrices = uiState.settings.showPrices,
+                                                onQueryChange = { viewModel.onSearchQueryChanged(it) },
+                                                onSubmitSearch = { q, refresh -> viewModel.submitSearch(q, refresh) },
+                                                onClearSearch = { viewModel.clearSearch() },
+                                                onSelectCompany = { viewModel.selectCompany(it) },
+                                                onClearSelectedCompany = { viewModel.clearSelectedCompany() },
+                                                onCompanyMedicineFilterChange = { viewModel.onCompanyMedicineFilterChanged(it) },
+                                                onSelectCompanyDosageForm = { viewModel.selectCompanyDosageForm(it) },
+                                                onToggleCompanySortByGeneric = { viewModel.toggleCompanySortByGeneric() },
+                                                onShowMoreCompanies = { viewModel.showMoreCompanies() },
+                                                onShowAllCompanies = { viewModel.showAllCompanies() },
+                                                onLoadMoreCompanyMedicines = { viewModel.loadMoreCompanyMedicines() },
+                                                onSelectVariant = { viewModel.selectVariant(it) },
+                                            )
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                        }
+                                    }
+
+                                    ActiveDestination.AI_SEARCH -> {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .widthIn(max = 880.dp)
+                                                .verticalScroll(rememberScrollState())
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                                        ) {
+                                            DedicatedAiSearchPage(
+                                                query = uiState.searchQuery,
+                                                searchFocusSignal = uiState.searchFocusSignal,
+                                                aiSearchState = uiState.aiSearchState,
+                                                settings = uiState.settings,
+                                                onQueryChange = { viewModel.onSearchQueryChanged(it) },
+                                                onSubmitSearch = { q, refresh -> viewModel.submitSearch(q, refresh) },
+                                                onClearSearch = { viewModel.clearSearch() },
+                                                onOpenGuidedMedicine = { viewModel.openGuidedMedicineDetail(it) },
+                                                onOpenSettings = { viewModel.openSettings() },
+                                            )
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -484,6 +608,8 @@ fun MediDeskApp(
             }
 
             if (uiState.settingsDialogVisible) {
+                val selectedCatalogSources by viewModel.selectedCatalogSources.collectAsStateWithLifecycle()
+                val multiSourceSyncProgress by viewModel.multiSourceSyncProgress.collectAsStateWithLifecycle()
                 SettingsDialog(
                     initialSettings = uiState.settings,
                     modelPresets = uiState.modelPresets,
@@ -520,6 +646,12 @@ fun MediDeskApp(
                     },
                     onVerifyOfflineDb = { viewModel.verifyOfflineDatabase() },
                     onClearCache = { viewModel.clearAllCache() },
+                    selectedCatalogSources = selectedCatalogSources,
+                    multiSourceSyncProgress = multiSourceSyncProgress,
+                    onToggleCatalogSource = { viewModel.toggleCatalogSource(it) },
+                    onStartFullMultiSourceSync = { repo -> viewModel.startFullMultiSourceSync(repo) },
+                    onPauseOrResumeFullSync = { viewModel.pauseOrResumeMultiSourceSync() },
+                    onCancelFullSync = { viewModel.cancelMultiSourceSync() },
                 )
             }
 

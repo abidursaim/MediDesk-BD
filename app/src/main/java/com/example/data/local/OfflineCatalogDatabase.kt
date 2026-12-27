@@ -27,6 +27,8 @@ data class CatalogStats(
     val genericCount: Int = 0,
     val companyCount: Int = 0,
     val liveUpdatedCount: Int = 0,
+    val sourceUrlCount: Int = 0,
+    val herbalBrandCount: Int = 0,
 ) {
     val isReady: Boolean get() = brandCount > 0
 }
@@ -63,6 +65,8 @@ data class DatabaseVerificationReport(
     val roomDbSizeBytes: Long = 0L,
     val remoteManifestVerified: Boolean = false,
     val remoteManifestSha256: String? = null,
+    val sourceUrlLinkedCount: Int = 0,
+    val herbalBrandsCount: Int = 0,
 ) {
     val allDatabasesHealthy: Boolean get() = integrityOk && brandCount > 0 && roomIntegrityOk
 }
@@ -76,7 +80,8 @@ data class DatabaseVerificationReport(
  */
 class OfflineCatalogDatabase(private val context: Context) {
 
-    private val mutex = Mutex()
+    private val mutex: Mutex
+        get() = sharedMutex
 
     @Volatile
     private var database: SQLiteDatabase? = null
@@ -132,7 +137,7 @@ class OfflineCatalogDatabase(private val context: Context) {
             SQLiteDatabase.openDatabase(
                 dbFile.absolutePath,
                 null,
-                SQLiteDatabase.OPEN_READONLY,
+                SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
             )
         }.getOrNull()
 
@@ -175,42 +180,52 @@ class OfflineCatalogDatabase(private val context: Context) {
 
     private fun copyAssetToDatabase(target: File): Boolean = runCatching {
         target.parentFile?.mkdirs()
-        val tempFile = File(target.parentFile, "$DB_NAME.tmp")
+        val tempFile = File(target.parentFile, "$DB_NAME.${System.nanoTime()}.tmp")
         if (tempFile.exists()) tempFile.delete()
         context.assets.open(ASSET_NAME).use { input ->
             FileOutputStream(tempFile).use { output ->
                 val buffer = ByteArray(64 * 1024)
                 while (true) {
                     val read = input.read(buffer)
-                    if (read <= 0) break
+                    if (read < 0) break
                     output.write(buffer, 0, read)
                 }
                 output.flush()
             }
         }
+        File(target.parentFile, "$DB_NAME-wal").delete()
+        File(target.parentFile, "$DB_NAME-shm").delete()
+        File(target.parentFile, "$DB_NAME-journal").delete()
         if (target.exists() && !target.delete()) {
+            tempFile.copyTo(target, overwrite = true)
             tempFile.delete()
-            return@runCatching false
+            return@runCatching target.exists() && target.length() >= 1_000_000L
         }
         val renamed = tempFile.renameTo(target)
         if (!renamed || !target.exists() || target.length() < 1_000_000L) {
+            val copied = runCatching { tempFile.copyTo(target, overwrite = true); true }.getOrDefault(false)
             tempFile.delete()
-            return@runCatching false
+            return@runCatching copied && target.exists() && target.length() >= 1_000_000L
         }
         true
     }.getOrDefault(false)
 
     suspend fun getStats(): CatalogStats = withContext(Dispatchers.IO) {
         val db = ensureReady() ?: return@withContext CatalogStats()
+        val bCols = tableColumns(db, "brands")
         val brands = scalarInt(db, "SELECT COUNT(*) FROM brands")
         val generics = scalarInt(db, "SELECT COUNT(*) FROM generics")
         val companies = scalarInt(db, "SELECT COUNT(*) FROM companies")
-        val liveUpdated = if ("last_online_updated_at" in tableColumns(db, "brands")) {
+        val liveUpdated = if ("last_online_updated_at" in bCols) {
             scalarInt(db, "SELECT COUNT(*) FROM brands WHERE last_online_updated_at > 0")
-        } else {
-            0
-        }
-        CatalogStats(brands, generics, companies, liveUpdated)
+        } else 0
+        val sourceUrls = if ("source_url" in bCols) {
+            scalarInt(db, "SELECT COUNT(*) FROM brands WHERE TRIM(source_url) != ''")
+        } else 0
+        val herbal = if ("med_type" in bCols) {
+            scalarInt(db, "SELECT COUNT(*) FROM brands WHERE med_type = 'herbal'")
+        } else 0
+        CatalogStats(brands, generics, companies, liveUpdated, sourceUrls, herbal)
     }
 
     suspend fun verifyDatabaseIntegrity(): DatabaseVerificationReport = withContext(Dispatchers.IO) {
@@ -280,6 +295,12 @@ class OfflineCatalogDatabase(private val context: Context) {
             } else 0,
             lastOnlineSyncAt = maxOf(maxBrandSync, maxGenSync),
             verifiedAt = System.currentTimeMillis(),
+            sourceUrlLinkedCount = if ("source_url" in brandCols) {
+                scalarInt(db, "SELECT COUNT(*) FROM brands WHERE TRIM(source_url) != ''")
+            } else 0,
+            herbalBrandsCount = if ("med_type" in brandCols) {
+                scalarInt(db, "SELECT COUNT(*) FROM brands WHERE med_type = 'herbal'")
+            } else 0,
         )
     }
 
@@ -293,8 +314,10 @@ class OfflineCatalogDatabase(private val context: Context) {
             val prefixArg = "$escapedQ%"
             val containsArg = "%$escapedQ%"
 
+            val hasSourceUrl = "source_url" in tableColumns(db, "brands")
+            val urlCol = if (hasSourceUrl) ", b.source_url" else ", ''"
             val sql = """
-                SELECT b.id, b.brand_name, g.name, b.strength, b.form, c.name, b.price, b.dar, b.generic_id, b.pack_info
+                SELECT b.id, b.brand_name, g.name, b.strength, b.form, c.name, b.price, b.dar, b.generic_id, b.pack_info$urlCol
                 FROM brands b
                 JOIN generics g ON b.generic_id = g.id
                 JOIN companies c ON b.company_id = c.id
@@ -330,8 +353,10 @@ class OfflineCatalogDatabase(private val context: Context) {
             val prefixArg = "$escapedQ%"
             val containsArg = "%$escapedQ%"
 
+            val hasSourceUrl = "source_url" in tableColumns(db, "brands")
+            val urlCol = if (hasSourceUrl) ", b.source_url" else ", ''"
             val sql = """
-                SELECT b.id, b.brand_name, g.name, b.strength, b.form, c.name, b.price, b.dar, b.generic_id, b.pack_info
+                SELECT b.id, b.brand_name, g.name, b.strength, b.form, c.name, b.price, b.dar, b.generic_id, b.pack_info$urlCol
                 FROM brands b
                 JOIN generics g ON b.generic_id = g.id
                 JOIN companies c ON b.company_id = c.id
@@ -495,8 +520,10 @@ class OfflineCatalogDatabase(private val context: Context) {
         queryArgs.add(limit.toString())
         queryArgs.add(offset.toString())
 
+        val hasSourceUrl = "source_url" in tableColumns(db, "brands")
+        val urlCol = if (hasSourceUrl) ", b.source_url" else ", ''"
         val sql = """
-            SELECT b.id, b.brand_name, g.name, b.strength, b.form, c.name, b.price, b.dar, b.generic_id, b.pack_info
+            SELECT b.id, b.brand_name, g.name, b.strength, b.form, c.name, b.price, b.dar, b.generic_id, b.pack_info$urlCol
             FROM brands b
             JOIN generics g ON b.generic_id = g.id
             JOIN companies c ON b.company_id = c.id
@@ -542,7 +569,7 @@ class OfflineCatalogDatabase(private val context: Context) {
             SQLiteDatabase.openDatabase(
                 downloadedTempFile.absolutePath,
                 null,
-                SQLiteDatabase.OPEN_READONLY,
+                SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
             ).use { testDb ->
                 val quickOk = testDb.rawQuery("PRAGMA quick_check", null).use { cur ->
                     cur.moveToFirst() && cur.getString(0).equals("ok", ignoreCase = true)
@@ -644,6 +671,123 @@ class OfflineCatalogDatabase(private val context: Context) {
             if (db.isReadOnly) return@withContext 0
             applyLiveGenericPackageInternal(db, pkg, System.currentTimeMillis(), explicitBrandDar = null)
         }
+
+    suspend fun upsertMultiSourcePackages(
+        packages: List<LiveGenericSyncPackage>,
+        manualPreserveKeys: Set<String> = emptySet(),
+        medType: String = "allopathic",
+        preferLivePrice: Boolean = true,
+    ): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        if (packages.isEmpty()) return@withContext 0 to 0
+        val db = ensureReady() ?: return@withContext 0 to 0
+        if (db.isReadOnly) return@withContext 0 to 0
+        val now = System.currentTimeMillis()
+        var added = 0
+        var updatedPrices = 0
+        var companyAdded = false
+        mutex.withLock {
+            val companyCache = HashMap<String, Int>()
+            db.beginTransaction()
+            try {
+                for (pkg in packages) {
+                    if (pkg.genericName.isBlank()) continue
+                    val genericId = findOrCreateGeneric(db, pkg, now)
+                    for (row in pkg.brands) {
+                        val brandName = row.brandName.trim()
+                        if (brandName.isEmpty()) continue
+                        val bNorm = normalizeText(brandName)
+                        val sNorm = normalizeStrength(row.strength)
+                        val fNorm = normalizeText(row.dosageForm)
+                        if ("$bNorm|$sNorm|$fNorm" in manualPreserveKeys || "$bNorm|$sNorm|" in manualPreserveKeys) {
+                            continue
+                        }
+                        val companyName = row.company.trim().ifBlank { "Unknown" }
+                        val (companyId, createdCo) = companyCache[companyName.lowercase(Locale.ROOT)]?.let {
+                            it to false
+                        } ?: findOrCreateCompany(db, companyName).also {
+                            companyCache[companyName.lowercase(Locale.ROOT)] = it.first
+                        }
+                        if (createdCo) companyAdded = true
+
+                        val existingIds = findMatchingBrandIds(db, bNorm, genericId, sNorm, fNorm)
+                        if (existingIds.isNotEmpty()) {
+                            for (id in existingIds) {
+                                val cv = ContentValues().apply {
+                                    if (row.unitPriceDisplay.isNotBlank() && preferLivePrice) {
+                                        put("price", row.unitPriceDisplay.trim())
+                                    }
+                                    if (!row.packInfo.isNullOrBlank() && preferLivePrice) {
+                                        put("pack_info", row.packInfo.trim())
+                                    }
+                                    if (row.url.isNotBlank()) put("source_url", row.url.trim())
+                                    put("last_online_updated_at", now)
+                                    if (medType == "herbal") put("med_type", "herbal")
+                                }
+                                if (preferLivePrice) {
+                                    val changed = db.update("brands", cv, "id = ?", arrayOf(id.toString()))
+                                    if (changed > 0 && row.unitPriceDisplay.isNotBlank()) updatedPrices++
+                                } else {
+                                    // Fill price/pack/url only where currently blank so primary MedEx links stay intact
+                                    if (row.unitPriceDisplay.isNotBlank()) {
+                                        val changed = db.update(
+                                            "brands",
+                                            ContentValues().apply {
+                                                put("price", row.unitPriceDisplay.trim())
+                                                if (!row.packInfo.isNullOrBlank()) put("pack_info", row.packInfo.trim())
+                                                put("last_online_updated_at", now)
+                                            },
+                                            "id = ? AND (price IS NULL OR TRIM(price) = '')",
+                                            arrayOf(id.toString()),
+                                        )
+                                        if (changed > 0) updatedPrices++
+                                    }
+                                    if (row.url.isNotBlank()) {
+                                        db.update(
+                                            "brands",
+                                            ContentValues().apply { put("source_url", row.url.trim()) },
+                                            "id = ? AND (source_url IS NULL OR TRIM(source_url) = '')",
+                                            arrayOf(id.toString()),
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            val cv = ContentValues().apply {
+                                put("brand_name", brandName)
+                                put("brand_name_norm", bNorm)
+                                put("generic_id", genericId)
+                                put("company_id", companyId)
+                                put("strength", row.strength.trim())
+                                put("strength_norm", sNorm)
+                                put("form", row.dosageForm.trim())
+                                put("form_norm", fNorm)
+                                put("price", row.unitPriceDisplay.trim())
+                                put("pack_info", row.packInfo?.trim().orEmpty())
+                                put("dar", "")
+                                put("med_type", medType)
+                                put("last_online_updated_at", now)
+                                put("source_url", row.url.trim())
+                            }
+                            if (db.insert("brands", null, cv) > 0L) {
+                                added++
+                                if (row.unitPriceDisplay.isNotBlank()) updatedPrices++
+                            }
+                        }
+                    }
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+            if (companyAdded || added > 0) cachedCompanies = null
+        }
+        added to updatedPrices
+    }
+
+    suspend fun getBrandSourceUrl(variant: VariantSuggestion): String? = withContext(Dispatchers.IO) {
+        val db = ensureReady() ?: return@withContext null
+        findBrandRow(db, variant)?.sourceUrl?.takeIf { it.startsWith("https://") }
+    }
 
     suspend fun updateManualBrandPrice(
         variant: VariantSuggestion,
@@ -907,6 +1051,7 @@ class OfflineCatalogDatabase(private val context: Context) {
                         dar = cur.getString(7)?.takeIf { it.isNotBlank() },
                         catalogGenericId = cur.getInt(8),
                         packInfo = if (cur.columnCount > 9) cur.getString(9)?.takeIf { it.isNotBlank() } else null,
+                        sourceUrl = if (cur.columnCount > 10) cur.getString(10)?.takeIf { it.isNotBlank() } else null,
                     ),
                 )
             }
@@ -936,6 +1081,8 @@ class OfflineCatalogDatabase(private val context: Context) {
         val prefixArg = "$escapedQ%"
         val containsArg = "%$escapedQ%"
 
+        val hasSourceUrl = "source_url" in tableColumns(db, "brands")
+        val urlCol = if (hasSourceUrl) ", b.source_url" else ", ''"
         val sql = """
             SELECT
                 b.id,
@@ -947,7 +1094,7 @@ class OfflineCatalogDatabase(private val context: Context) {
                 b.price,
                 b.dar,
                 b.generic_id,
-                b.pack_info
+                b.pack_info$urlCol
             FROM brands b
             JOIN generics g ON b.generic_id = g.id
             JOIN companies c ON b.company_id = c.id
@@ -999,6 +1146,7 @@ class OfflineCatalogDatabase(private val context: Context) {
                         dar = cur.getString(7)?.takeIf { it.isNotBlank() },
                         catalogGenericId = cur.getInt(8),
                         packInfo = cur.getString(9)?.takeIf { it.isNotBlank() },
+                        sourceUrl = if (cur.columnCount > 10) cur.getString(10)?.takeIf { it.isNotBlank() } else null,
                     ),
                 )
             }
@@ -1042,6 +1190,8 @@ class OfflineCatalogDatabase(private val context: Context) {
             """.trimIndent()
         }
 
+        val hasSourceUrl = "source_url" in tableColumns(db, "brands")
+        val urlCol = if (hasSourceUrl) ", b.source_url" else ", ''"
         val sql = """
             SELECT
                 b.id,
@@ -1053,7 +1203,7 @@ class OfflineCatalogDatabase(private val context: Context) {
                 b.price,
                 b.dar,
                 b.generic_id,
-                b.pack_info
+                b.pack_info$urlCol
             FROM brands b
             JOIN generics g ON b.generic_id = g.id
             JOIN companies c ON b.company_id = c.id
@@ -1077,6 +1227,7 @@ class OfflineCatalogDatabase(private val context: Context) {
                         dar = cur.getString(7)?.takeIf { it.isNotBlank() },
                         catalogGenericId = cur.getInt(8),
                         packInfo = cur.getString(9)?.takeIf { it.isNotBlank() },
+                        sourceUrl = if (cur.columnCount > 10) cur.getString(10)?.takeIf { it.isNotBlank() } else null,
                     ),
                 )
             }
@@ -1223,9 +1374,14 @@ class OfflineCatalogDatabase(private val context: Context) {
             childDose = childDose,
             dataNote = buildString {
                 if (effectiveOnlineTs != null) {
-                    append("Offline DB (Live-updated from MedEx BD)")
+                    val srcName = when {
+                        effectiveSourceUrl?.contains("medeasy.health", ignoreCase = true) == true -> "MedEasy BD"
+                        effectiveSourceUrl?.contains("arogga.com", ignoreCase = true) == true -> "Arogga BD"
+                        else -> "MedEx BD"
+                    }
+                    append("Offline DB (Live-updated from $srcName)")
                 } else {
-                    append("Offline Medicine Database (MedEx + DGDA + medicinedb MIT)")
+                    append("Offline Medicine Database (MedEx + DGDA + MedEasy)")
                 }
                 if (brandRow.dar.isNotBlank()) append(" • DAR: ${brandRow.dar}")
             },
@@ -1466,12 +1622,13 @@ class OfflineCatalogDatabase(private val context: Context) {
     )
 
     companion object {
+        private val sharedMutex = Mutex()
         private const val ASSET_NAME = "medidesk_catalog.db"
         private const val DB_NAME = "medidesk_catalog.db"
         private const val PREFS_NAME = "medidesk_catalog_prefs"
         private const val KEY_VERSION = "catalog_db_version"
-        private const val CATALOG_VERSION = 1
-        const val OFFLINE_CATALOG_LABEL = "Offline DB (DGDA + MedEx)"
-        const val LIVE_SYNCED_CATALOG_LABEL = "MedEx BD Live"
+        private const val CATALOG_VERSION = 3
+        const val OFFLINE_CATALOG_LABEL = "Offline DB (DGDA + MedEx + Arogga + MedEasy)"
+        const val LIVE_SYNCED_CATALOG_LABEL = "Live Multi-Source"
     }
 }

@@ -19,6 +19,7 @@ data class VariantSuggestion(
     @Json(name = "dar") val dar: String? = null,
     @Json(name = "catalogGenericId") val catalogGenericId: Int? = null,
     @Json(name = "catalogBrandId") val catalogBrandId: Int? = null,
+    @Json(name = "sourceUrl") val sourceUrl: String? = null,
 ) {
     val displayTitle: String
         get() = listOf(brandName, strength, dosageForm)

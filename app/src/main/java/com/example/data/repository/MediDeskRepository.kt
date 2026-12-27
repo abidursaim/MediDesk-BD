@@ -66,6 +66,8 @@ class MediDeskRepository(
     private val liveCatalogClient: LiveMedicineCatalogClient = LiveMedicineCatalogClient(),
     private val remoteCatalogSyncClient: RemoteCatalogSyncClient = RemoteCatalogSyncClient(),
     private val catalogDb: OfflineCatalogDatabase? = null,
+    private val multiSourceUpdater: com.example.data.remote.MultiSourceCatalogUpdater =
+        com.example.data.remote.MultiSourceCatalogUpdater(liveCatalogClient),
 ) {
     private val moshi = openRouterClient.moshi
     private val variantAdapter = moshi.adapter(VariantSearchPayload::class.java)
@@ -327,7 +329,14 @@ class MediDeskRepository(
         settings: AppSettings? = null,
     ): LiveFetchResult<CachedMedicineRecord> = withContext(Dispatchers.IO) {
         var mismatchReason: String? = null
-        val medExResult = liveCatalogClient.fetchLiveMedicineDetail(variant)
+        val enrichedVariant = if (variant.sourceUrl.isNullOrBlank()) {
+            val linked = existingRecord?.detail?.liveSourceUrl?.takeIf { it.startsWith("https://") }
+                ?: catalogDb?.getBrandSourceUrl(variant)
+            if (!linked.isNullOrBlank()) variant.copy(sourceUrl = linked) else variant
+        } else {
+            variant
+        }
+        val medExResult = liveCatalogClient.fetchLiveMedicineDetail(enrichedVariant)
         if (medExResult is LiveFetchResult.Success) {
             val bundle = medExResult.data
             val isExactMatch = LiveMedicineCatalogClient.isSameMedicineMatch(
@@ -891,6 +900,50 @@ class MediDeskRepository(
             failedCount = failedCount,
         )
     }
+
+    suspend fun getManualPreserveKeys(): Set<String> = withContext(Dispatchers.IO) {
+        val keys = HashSet<String>()
+        fun norm(s: String): String = s.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+        fun normStr(s: String): String = s.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), "").replace("gm", "g")
+        dao.getAllMedicines()
+            .filter { it.priceSource.equals("Manual Verified", ignoreCase = true) }
+            .forEach { m ->
+                keys.add("${norm(m.brandName)}|${normStr(m.strength)}|${norm(m.dosageForm)}")
+            }
+        keys
+    }
+
+    suspend fun runMultiSourceCatalogSync(
+        sources: Set<com.example.data.remote.CatalogDataSource>,
+        remoteUrl: String,
+        onProgress: (com.example.data.remote.MultiSourceSyncProgress) -> Unit = {},
+    ): com.example.data.remote.MultiSourceSyncProgress = withContext(Dispatchers.IO) {
+        val db = catalogDb ?: return@withContext com.example.data.remote.MultiSourceSyncProgress(
+            isCompleted = true,
+            statusMessage = "Offline catalog database is not ready.",
+        )
+        val preserveKeys = getManualPreserveKeys()
+        val result = multiSourceUpdater.syncSelectedSources(
+            catalogDb = db,
+            sources = sources,
+            manualPreserveKeys = preserveKeys,
+            remoteJsonSync = {
+                val res = syncFullRemoteCatalog(remoteUrl)
+                res.getOrNull()?.syncedCount ?: 0
+            },
+            onProgress = onProgress,
+        )
+        if (!result.isCancelled) {
+            settingsStore.markDbChecked("Multi-Source")
+        }
+        result
+    }
+
+    fun pauseMultiSourceSync() = multiSourceUpdater.pause()
+
+    fun resumeMultiSourceSync() = multiSourceUpdater.resume()
+
+    fun cancelMultiSourceSync() = multiSourceUpdater.cancel()
 
     suspend fun checkAppUpdate(
         githubRepo: String,

@@ -96,7 +96,9 @@ import com.example.data.model.OpenRouterPresets
 import com.example.data.model.ReleaseApkAsset
 import com.example.data.model.ThemeMode
 import com.example.data.remote.AppUpdaterClient
+import com.example.data.remote.CatalogDataSource
 import com.example.data.remote.CatalogSyncProgress
+import com.example.data.remote.MultiSourceSyncProgress
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalMediDeskColors
@@ -138,6 +140,12 @@ fun SettingsDialog(
     onImportJson: () -> Unit,
     onVerifyOfflineDb: () -> Unit,
     onClearCache: () -> Unit,
+    selectedCatalogSources: Set<CatalogDataSource> = CatalogDataSource.entries.toSet(),
+    multiSourceSyncProgress: MultiSourceSyncProgress? = null,
+    onToggleCatalogSource: (CatalogDataSource) -> Unit = {},
+    onStartFullMultiSourceSync: (String) -> Unit = {},
+    onPauseOrResumeFullSync: () -> Unit = {},
+    onCancelFullSync: () -> Unit = {},
 ) {
     val semantic = LocalMediDeskColors.current
     val strings = LocalStrings.current
@@ -1151,6 +1159,25 @@ fun SettingsDialog(
                                 )
                             }
                         }
+
+                        MultiSourceCatalogSyncCard(
+                            isBangla = language == AppLanguage.BN,
+                            selectedSources = selectedCatalogSources,
+                            progress = multiSourceSyncProgress,
+                            isSyncing = isSyncingDb,
+                            onToggleSource = onToggleCatalogSource,
+                            onStartFullSync = {
+                                val trimmedRepo = githubRepo.trim()
+                                if (trimmedRepo.isNotEmpty() && !GITHUB_REPO_REGEX.matches(trimmedRepo)) {
+                                    githubRepoError = strings.settingsGithubRepoError
+                                } else {
+                                    githubRepoError = null
+                                    onStartFullMultiSourceSync(trimmedRepo)
+                                }
+                            },
+                            onPauseOrResume = onPauseOrResumeFullSync,
+                            onCancel = onCancelFullSync,
+                        )
                     }
 
                     HorizontalDivider(color = semantic.subtleDivider)
@@ -1634,6 +1661,21 @@ private fun VerifiedDatabaseInfoCard(
                             modifier = Modifier.weight(1f),
                         )
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        DbCoveragePill(
+                            label = if (strings.dbVerify.coverageLiveLabel.contains("লাইভ")) "সরাসরি লিংক" else "Live Links",
+                            value = "${report.sourceUrlLinkedCount}",
+                            modifier = Modifier.weight(1f),
+                        )
+                        DbCoveragePill(
+                            label = if (strings.dbVerify.coverageLiveLabel.contains("লাইভ")) "হার্বাল ব্র্যান্ড" else "Herbal",
+                            value = "${report.herbalBrandsCount}",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                     Text(
                         text = buildString {
                             append(strings.dbVerify.lastLiveSyncLabel)
@@ -1765,3 +1807,186 @@ private fun DbCoveragePill(
     }
 }
 
+@Composable
+private fun MultiSourceCatalogSyncCard(
+    isBangla: Boolean,
+    selectedSources: Set<CatalogDataSource>,
+    progress: MultiSourceSyncProgress?,
+    isSyncing: Boolean,
+    onToggleSource: (CatalogDataSource) -> Unit,
+    onStartFullSync: () -> Unit,
+    onPauseOrResume: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val semantic = LocalMediDeskColors.current
+    val isActiveRun = isSyncing && progress != null && !progress.isCompleted && !progress.isCancelled
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, semantic.cardBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_multi_source_sync_card"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Public,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = if (isBangla) "মাল্টি-সোর্স পূর্ণ ডেটাবেস আপডেট" else "Full Multi-Source Database Update",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Text(
+                text = if (isBangla) {
+                    "যে উৎসগুলো থেকে সর্বশেষ দাম ও ওষুধ সিঙ্ক করতে চান সেগুলো নির্বাচন করুন। ম্যানুয়ালি যাচাইকৃত দাম সংরক্ষিত থাকে।"
+                } else {
+                    "Select sources to refresh prices & add new medicines across the full offline catalog. Manually verified prices are preserved."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CatalogDataSource.entries.forEach { source ->
+                    val selected = source in selectedSources
+                    Surface(
+                        onClick = { if (!isSyncing) onToggleSource(source) },
+                        enabled = !isSyncing,
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) MaterialTheme.colorScheme.primary else semantic.cardBorder,
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("source_chip_${source.id}"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                            Text(
+                                text = if (isBangla) source.labelBn else source.labelEn,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (progress != null && (isActiveRun || progress.isCompleted || progress.isCancelled)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (isActiveRun) {
+                        LinearProgressIndicator(
+                            progress = { progress.fraction },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Text(
+                        text = progress.statusMessage.ifBlank { progress.activeSourceLabel },
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                        color = if (progress.isCompleted) semantic.cachedText else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (isActiveRun) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onPauseOrResume,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_full_sync_pause_button"),
+                    ) {
+                        Text(
+                            text = when {
+                                progress.isPaused && isBangla -> "চালিয়ে যান"
+                                progress.isPaused -> "Resume"
+                                isBangla -> "বিরতি"
+                                else -> "Pause"
+                            },
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onCancel,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_full_sync_cancel_button"),
+                    ) {
+                        Text(if (isBangla) "বাতিল" else "Cancel")
+                    }
+                }
+            } else {
+                Button(
+                    onClick = onStartFullSync,
+                    enabled = !isSyncing && selectedSources.isNotEmpty(),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_full_multi_source_sync_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Storage,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (isBangla) {
+                            "পূর্ণ ডেটাবেস আপডেট করুন (${selectedSources.size})"
+                        } else {
+                            "Update Full Database (${selectedSources.size} sources)"
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}

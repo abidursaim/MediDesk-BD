@@ -69,14 +69,14 @@ data class LiveGenericSyncPackage(
     val therapeuticClass: String,
     val indicationText: String,
     val rawDoseText: String,
-    val modeOfAction: String?,
-    val interaction: String?,
-    val contraindications: String?,
-    val precautions: String?,
-    val sideEffects: String?,
-    val pregnancyCategory: String?,
-    val overdoseEffects: String?,
-    val storageConditions: String?,
+    val modeOfAction: String? = null,
+    val interaction: String? = null,
+    val contraindications: String? = null,
+    val precautions: String? = null,
+    val sideEffects: String? = null,
+    val pregnancyCategory: String? = null,
+    val overdoseEffects: String? = null,
+    val storageConditions: String? = null,
     val brands: List<LiveAlternateBrandRow>,
 )
 
@@ -106,23 +106,81 @@ class LiveMedicineCatalogClient(
             val q = rawQuery.trim()
             if (q.length < 2) return@withContext LiveFetchResult.Success(emptyList())
             val searchHtml = fetchHtml("$MEDEX_BASE/search?search=${encodeQuery(q)}")
-                ?: return@withContext LiveFetchResult.Failure("Unable to reach online medicine index.")
-            val parsed = MedExHtmlParser.parseSearchResults(searchHtml)
-            val variants = parsed.brands.map { hit ->
+            val medExVariants = searchHtml?.let { MedExHtmlParser.parseSearchResults(it) }?.brands?.map { hit ->
                 VariantSuggestion(
                     brandName = hit.brandName,
                     genericName = hit.genericName,
                     strength = hit.strength,
                     dosageForm = hit.dosageForm,
                     manufacturer = hit.manufacturer,
+                    sourceUrl = hit.url,
                 )
+            }.orEmpty()
+            if (medExVariants.isNotEmpty()) {
+                return@withContext LiveFetchResult.Success(medExVariants)
             }
-            LiveFetchResult.Success(variants)
+            val aroggaJson = fetchAroggaSearchJson(q, page = 1, perPage = 40)
+            val aroggaVariants = aroggaJson?.let(AroggaV3ApiParser::parseSearchResponse)?.map { item ->
+                VariantSuggestion(
+                    brandName = item.name,
+                    genericName = item.genericName,
+                    strength = item.strength,
+                    dosageForm = item.form,
+                    manufacturer = item.manufacturer,
+                    approxMrpBdt = item.unitPriceDisplay,
+                    packInfo = item.packInfo,
+                    sourceUrl = item.sourceUrl,
+                )
+            }.orEmpty()
+            if (aroggaVariants.isNotEmpty()) {
+                return@withContext LiveFetchResult.Success(aroggaVariants)
+            }
+            if (searchHtml == null && aroggaJson == null) {
+                LiveFetchResult.Failure("Unable to reach online medicine index.")
+            } else {
+                LiveFetchResult.Success(emptyList())
+            }
         }
 
     suspend fun fetchLiveMedicineDetail(
         variant: VariantSuggestion,
     ): LiveFetchResult<LiveMedicineFetchBundle> = withContext(Dispatchers.IO) {
+        val directUrl = variant.sourceUrl?.trim()?.let(::normalizeHttpsUrl)?.takeIf { it.startsWith("https://") }
+
+        // Fast path 1: direct pre-linked Arogga v3 JSON API product URL (~120ms structured JSON!)
+        if (directUrl != null && directUrl.contains("api.arogga.com/general/v3/search/", ignoreCase = true) &&
+            directUrl.contains("_product_id=", ignoreCase = true)
+        ) {
+            fetchAroggaBundleByProductUrl(directUrl, variant)?.let { return@withContext LiveFetchResult.Success(it) }
+        }
+
+        // Fast path 2: direct pre-linked MedEasy URL
+        if (directUrl != null && directUrl.contains("medeasy.health/medicines/", ignoreCase = true)) {
+            fetchMedEasyBundleByUrl(directUrl, variant)?.let { bundle ->
+                val enriched = enrichPriceWithAroggaIfMissing(bundle, variant, "MedEasy BD")
+                return@withContext LiveFetchResult.Success(enriched)
+            }
+        }
+
+        // Fast path 3: direct pre-linked MedEx URL (skips search completely for 38k+ brands!)
+        if (directUrl != null && directUrl.contains("medex.com.bd/brands/", ignoreCase = true)) {
+            val brandHtml = fetchHtml(directUrl)
+            val brandPage = brandHtml?.let { MedExHtmlParser.parseBrandDetailPage(it, directUrl) }
+            if (brandPage != null && isSameMedicineMatch(
+                    requested = variant,
+                    candidateBrand = brandPage.brandName,
+                    candidateStrength = brandPage.strength,
+                    candidateForm = brandPage.dosageForm,
+                    candidateGeneric = brandPage.genericName,
+                )
+            ) {
+                val bundle = enrichPriceWithAroggaIfMissing(buildMedExBundle(brandPage, variant), variant, "MedEx BD")
+                return@withContext LiveFetchResult.Success(bundle)
+            }
+        }
+
+        // Smart MedEx search cascade (tries full, brand+strength, base-brand+strength, base-brand, brand-only)
+        val baseBrandQuery = baseBrandSearchQuery(variant.brandName)
         val searchQueries = listOfNotNull(
             listOf(variant.brandName, variant.strength, variant.dosageForm)
                 .filter { it.isNotBlank() }
@@ -134,6 +192,12 @@ class LiveMedicineCatalogClient(
                 .joinToString(" ")
                 .trim()
                 .takeIf { it.length >= 2 },
+            listOf(baseBrandQuery, variant.strength)
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+                .trim()
+                .takeIf { it.length >= 2 },
+            baseBrandQuery.takeIf { it.length >= 2 },
             variant.brandName.trim().takeIf { it.length >= 2 },
         ).distinct()
 
@@ -148,9 +212,11 @@ class LiveMedicineCatalogClient(
                 break
             }
             if (fallbackGenericUrl == null && variant.genericName.isNotBlank()) {
+                val reqGenToks = genericCoreTokens(variant.genericName)
                 fallbackGenericUrl = results.genericUrls.firstOrNull { (_, gName) ->
                     normalizeBrandToken(gName) == normalizeBrandToken(variant.genericName) ||
-                        gName.contains(variant.genericName, ignoreCase = true)
+                        gName.contains(variant.genericName, ignoreCase = true) ||
+                        genericOverlapOk(reqGenToks, genericCoreTokens(gName))
                 }?.first
             }
         }
@@ -163,28 +229,45 @@ class LiveMedicineCatalogClient(
             }
         }
 
-        val targetUrl = bestBrandUrl
-            ?: return@withContext LiveFetchResult.Failure(
-                "No exact live listing matched ${variant.brandName} ${variant.strength}.",
-            )
-
-        val brandHtml = fetchHtml(targetUrl)
-            ?: return@withContext LiveFetchResult.Failure("Failed to download live brand details.")
-        val brandPage = MedExHtmlParser.parseBrandDetailPage(brandHtml, targetUrl)
-            ?: return@withContext LiveFetchResult.Failure("Could not parse live medicine page.")
-
-        // Guard: never replace the currently viewed medicine with a different brand/strength/form page.
-        if (!isSameMedicineMatch(
-                requested = variant,
-                candidateBrand = brandPage.brandName,
-                candidateStrength = brandPage.strength,
-                candidateForm = brandPage.dosageForm,
-            )
-        ) {
-            return@withContext LiveFetchResult.Failure(
-                "Live page (${brandPage.brandName} ${brandPage.strength}) did not match ${variant.brandName} ${variant.strength}.",
-            )
+        if (bestBrandUrl != null) {
+            val brandHtml = fetchHtml(bestBrandUrl)
+            val brandPage = brandHtml?.let { MedExHtmlParser.parseBrandDetailPage(it, bestBrandUrl) }
+            if (brandPage != null && isSameMedicineMatch(
+                    requested = variant,
+                    candidateBrand = brandPage.brandName,
+                    candidateStrength = brandPage.strength,
+                    candidateForm = brandPage.dosageForm,
+                    candidateGeneric = brandPage.genericName,
+                )
+            ) {
+                val bundle = enrichPriceWithAroggaIfMissing(buildMedExBundle(brandPage, variant), variant, "MedEx BD")
+                return@withContext LiveFetchResult.Success(bundle)
+            }
         }
+
+        // Secondary Source: Arogga BD v3 Public JSON API (59k+ medicines, structured MRP + pack info!)
+        fetchAroggaBundleByQuery(variant)?.let { return@withContext LiveFetchResult.Success(it) }
+
+        // Tertiary Source: MedEasy BD (direct slug probe including base-brand slug)
+        val medEasySlugs = buildMedEasySlugCandidates(variant)
+        for (slug in medEasySlugs) {
+            val url = "$MEDEASY_BASE/medicines/$slug"
+            if (url == directUrl) continue
+            fetchMedEasyBundleByUrl(url, variant)?.let { return@withContext LiveFetchResult.Success(it) }
+        }
+
+        // Quaternary Source: Arogga BD HTML JSON-LD retail price fallback
+        fetchAroggaBundleFallback(variant)?.let { return@withContext LiveFetchResult.Success(it) }
+
+        return@withContext LiveFetchResult.Failure(
+            "No exact live listing matched ${variant.brandName} ${variant.strength} on MedEx, Arogga, or MedEasy.",
+        )
+    }
+
+    private fun buildMedExBundle(
+        brandPage: LiveParsedBrandPage,
+        variant: VariantSuggestion,
+    ): LiveMedicineFetchBundle {
 
         val altUrl = brandPage.alternateBrandsUrl.ifBlank {
             brandPage.genericUrl.takeIf { it.isNotBlank() }?.let { "${it.trimEnd('/')}/brand-names" }.orEmpty()
@@ -260,14 +343,142 @@ class LiveMedicineCatalogClient(
             liveSourceUrl = brandPage.sourceUrl,
         )
 
-        LiveFetchResult.Success(
-            LiveMedicineFetchBundle(
-                detail = detail,
-                rawIndicationText = brandPage.indications.joinToString("\n"),
-                rawDoseText = brandPage.rawDoseText,
-                syncedBrands = allAltRows,
-            ),
+        return LiveMedicineFetchBundle(
+            detail = detail,
+            rawIndicationText = brandPage.indications.joinToString("\n"),
+            rawDoseText = brandPage.rawDoseText,
+            syncedBrands = allAltRows,
         )
+    }
+
+    private fun fetchMedEasyBundleByUrl(url: String, variant: VariantSuggestion): LiveMedicineFetchBundle? {
+        val html = fetchAnyHttpsHtml(url) ?: return null
+        return MedEasyJsonParser.parseMedicineDetailPage(html, url, variant)
+    }
+
+    internal fun fetchAroggaSearchJson(query: String, page: Int = 1, perPage: Int = 30): String? {
+        val q = query.trim()
+        if (q.length < 2) return null
+        val url = "$AROGGA_API_SEARCH?_type=medicine&_search=${encodeQuery(q)}&_page=$page&_perPage=$perPage"
+        return fetchJsonUrl(url)
+    }
+
+    private fun fetchAroggaBundleByProductUrl(url: String, variant: VariantSuggestion): LiveMedicineFetchBundle? {
+        val json = fetchJsonUrl(url) ?: return null
+        return AroggaV3ApiParser.parseSingleProduct(json, url, variant)
+    }
+
+    internal fun fetchAroggaBundleByQuery(variant: VariantSuggestion): LiveMedicineFetchBundle? {
+        val baseBrand = baseBrandSearchQuery(variant.brandName)
+        val queries = listOfNotNull(
+            listOf(baseBrand, variant.strength).filter { it.isNotBlank() }.joinToString(" ").trim().takeIf { it.length >= 2 },
+            listOf(variant.brandName, variant.strength).filter { it.isNotBlank() }.joinToString(" ").trim().takeIf { it.length >= 2 },
+            baseBrand.takeIf { it.length >= 2 },
+            variant.brandName.trim().takeIf { it.length >= 2 },
+        ).distinct()
+        for (q in queries) {
+            val json = fetchAroggaSearchJson(q, page = 1, perPage = 40) ?: continue
+            val items = AroggaV3ApiParser.parseSearchResponse(json)
+            val best = AroggaV3ApiParser.selectBestProduct(items, variant) ?: continue
+            return AroggaV3ApiParser.buildBundle(best, variant)
+        }
+        return null
+    }
+
+    private fun enrichPriceWithAroggaIfMissing(
+        bundle: LiveMedicineFetchBundle,
+        variant: VariantSuggestion,
+        primaryLabel: String,
+    ): LiveMedicineFetchBundle {
+        val existingPrice = bundle.detail.approxMrpBdt?.trim().orEmpty()
+        if (existingPrice.isNotBlank() && !existingPrice.equals("Price unavailable", ignoreCase = true)) {
+            return bundle
+        }
+        val aroggaBundle = fetchAroggaBundleByQuery(variant) ?: return bundle
+        val aroggaPrice = aroggaBundle.detail.approxMrpBdt?.takeIf { it.isNotBlank() } ?: return bundle
+        val aroggaPack = aroggaBundle.detail.packInfo?.takeIf { it.isNotBlank() } ?: bundle.detail.packInfo
+        val mergedNote = bundle.detail.dataNote.orEmpty().replace(primaryLabel, "$primaryLabel + Arogga BD")
+            .let { if (it.contains("Arogga")) it else "$it • Price: Arogga BD" }
+        val mergedDetail = bundle.detail.copy(
+            approxMrpBdt = aroggaPrice,
+            packInfo = aroggaPack,
+            dataNote = mergedNote,
+            alternatives = bundle.detail.alternatives.map { alt ->
+                if (alt.brandName.equals(bundle.detail.searchedBrand, ignoreCase = true) && alt.priceUncertain) {
+                    alt.copy(approxMrpBdt = aroggaPrice, packInfo = aroggaPack, priceUncertain = false)
+                } else {
+                    alt
+                }
+            },
+        )
+        return bundle.copy(detail = mergedDetail)
+    }
+
+    internal fun fetchJsonUrl(rawUrl: String, maxAttempts: Int = 2): String? {
+        val url = normalizeHttpsUrl(rawUrl)
+        if (!url.startsWith("https://")) return null
+        var attempt = 0
+        while (attempt < maxAttempts) {
+            attempt++
+            val req = Request.Builder()
+                .url(url)
+                .addHeader("User-Agent", USER_AGENT)
+                .addHeader("Accept", "application/json")
+                .build()
+            val retryable = try {
+                httpClient.newCall(req).execute().use { res ->
+                    when {
+                        res.isSuccessful -> return res.body?.string()
+                        res.code == 429 || res.code in 500..599 -> true
+                        else -> return null
+                    }
+                }
+            } catch (_: java.io.IOException) {
+                true
+            }
+            if (!retryable || attempt >= maxAttempts) return null
+            runCatching { Thread.sleep(300L * attempt) }
+        }
+        return null
+    }
+
+    private fun fetchAroggaBundleFallback(variant: VariantSuggestion): LiveMedicineFetchBundle? {
+        val q = listOf(baseBrandSearchQuery(variant.brandName), variant.strength)
+            .filter { it.isNotBlank() }.joinToString(" ").trim()
+        if (q.length < 2) return null
+        val searchUrl = "$AROGGA_BASE/search?q=${encodeQuery(q)}"
+        val html = fetchAnyHttpsHtml(searchUrl) ?: return null
+        val token = normalizeBrandToken(baseBrandSearchQuery(variant.brandName)).replace(" ", "-")
+        val prodUrl = Regex("""href="(https://www\.arogga\.com/product/\d+/[^"]+|/product/\d+/[^"]+)"""")
+            .findAll(html)
+            .map { m ->
+                val raw = m.groupValues[1]
+                if (raw.startsWith("/")) "$AROGGA_BASE$raw" else raw
+            }
+            .firstOrNull { cand ->
+                token.length >= 2 && cand.lowercase(Locale.ROOT).contains(token)
+            } ?: return null
+
+        val prodHtml = fetchAnyHttpsHtml(prodUrl) ?: return null
+        return AroggaJsonLdParser.parseProductPage(prodHtml, prodUrl, variant)
+    }
+
+    private fun buildMedEasySlugCandidates(variant: VariantSuggestion): List<String> {
+        fun slugify(s: String): String = s.lowercase(Locale.ROOT)
+            .replace(Regex("""[^a-z0-9]+"""), "-")
+            .trim('-')
+        val b = slugify(variant.brandName)
+        val baseB = slugify(baseBrandSearchQuery(variant.brandName))
+        if (b.isBlank() && baseB.isBlank()) return emptyList()
+        val s = slugify(variant.strength)
+        val f = slugify(normalizeFormToken(variant.dosageForm))
+        return listOfNotNull(
+            listOf(b, s, f).filter { it.isNotBlank() }.joinToString("-").takeIf { it.isNotBlank() },
+            listOf(baseB, s, f).filter { it.isNotBlank() }.joinToString("-").takeIf { it.isNotBlank() },
+            listOf(b, s).filter { it.isNotBlank() }.joinToString("-").takeIf { it.isNotBlank() },
+            listOf(baseB, s).filter { it.isNotBlank() }.joinToString("-").takeIf { it.isNotBlank() },
+            listOf(b, f).filter { it.isNotBlank() }.joinToString("-").takeIf { it.isNotBlank() },
+        ).distinct()
     }
 
     suspend fun fetchLiveGenericPackage(genericQuery: String): LiveGenericSyncPackage? =
@@ -325,19 +536,53 @@ class LiveMedicineCatalogClient(
             )
         }
 
-    private fun fetchHtml(url: String): String? {
+    internal fun fetchHtml(rawUrl: String): String? {
+        val url = normalizeHttpsUrl(rawUrl)
         if (!url.startsWith("https://medex.com.bd/")) return null
-        val req = Request.Builder()
-            .url(url)
-            .addHeader("User-Agent", USER_AGENT)
-            .addHeader("Accept", "text/html,application/xhtml+xml")
-            .build()
-        return runCatching {
-            httpClient.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@use null
-                res.body?.string()
+        return fetchAnyHttpsHtml(url)
+    }
+
+    internal fun fetchAnyHttpsHtml(rawUrl: String, maxAttempts: Int = 2): String? {
+        val url = normalizeHttpsUrl(rawUrl)
+        if (!url.startsWith("https://")) return null
+        var attempt = 0
+        while (attempt < maxAttempts) {
+            attempt++
+            val req = Request.Builder()
+                .url(url)
+                .addHeader("User-Agent", USER_AGENT)
+                .addHeader("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .addHeader("Accept-Language", "en-US,en;q=0.9")
+                .build()
+            val retryable = try {
+                httpClient.newCall(req).execute().use { res ->
+                    when {
+                        res.isSuccessful -> return res.body?.string()
+                        res.code == 429 || res.code in 500..599 -> true
+                        else -> return null
+                    }
+                }
+            } catch (_: java.io.IOException) {
+                true
             }
-        }.getOrNull()
+            if (!retryable || attempt >= maxAttempts) return null
+            runCatching { Thread.sleep(350L * attempt) }
+        }
+        return null
+    }
+
+    private fun normalizeHttpsUrl(raw: String): String {
+        val trimmed = raw.trim()
+        return when {
+            trimmed.startsWith("http://medex.com.bd", ignoreCase = true) ->
+                "https://" + trimmed.substring(7)
+            trimmed.startsWith("http://medeasy.health", ignoreCase = true) ->
+                "https://" + trimmed.substring(7)
+            trimmed.startsWith("http://www.arogga.com", ignoreCase = true) ->
+                "https://" + trimmed.substring(7)
+            trimmed.startsWith("/") -> "$MEDEX_BASE$trimmed"
+            else -> trimmed
+        }
     }
 
     private fun encodeQuery(q: String): String =
@@ -445,9 +690,42 @@ class LiveMedicineCatalogClient(
     }
 
     companion object {
-        private const val MEDEX_BASE = "https://medex.com.bd"
+        const val MEDEX_BASE = "https://medex.com.bd"
+        const val MEDEASY_BASE = "https://medeasy.health"
+        const val AROGGA_BASE = "https://www.arogga.com"
+        const val AROGGA_API_SEARCH = "https://api.arogga.com/general/v3/search/"
         private const val USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+
+        private val STOP_FORM_WORDS = setOf(
+            "tablet", "tablets", "tab", "tabs", "tb",
+            "capsule", "capsules", "cap", "caps", "cp",
+            "syrup", "syr", "suspension", "susp",
+            "injection", "injectable", "inj", "iv", "im", "vial", "ampoule", "amp", "infusion",
+            "drops", "drop", "eye", "ear", "nasal", "ophthalmic", "otic", "oral",
+            "cream", "ointment", "oint", "gel", "lotion", "spray", "inhaler", "solution", "soln", "sol",
+            "powder", "sachet", "suppository", "supp", "granules", "elixir", "emulsion", "soap", "shampoo",
+            "liquid", "mouthwash", "gargle", "nebuliser", "nebulizer", "respule", "prefilled", "syringe",
+            "sr", "er", "xr", "cr", "dr", "mr", "ds", "plus", "forte", "max", "extra", "junior",
+            "pediatric", "paediatric", "kids", "adult", "film", "coated", "enteric", "chewable",
+            "dispersible", "effervescent", "sustained", "extended", "modified", "release",
+        )
+        private val GENERIC_IGNORE_WORDS = setOf(
+            "hcl", "hydrochloride", "sodium", "potassium", "calcium", "maleate", "tartrate",
+            "succinate", "fumarate", "sulfate", "sulphate", "acetate", "citrate", "phosphate",
+            "mesylate", "besylate", "bp", "usp", "inn", "and", "with", "base", "acid", "hydrate",
+            "monohydrate", "dihydrate", "trihydrate", "anhydrous", "micronized",
+        )
+        private val UNIT_STRIP_REGEX = Regex(
+            """\b\d+(?:\.\d+)?\s*(?:mg|mcg|ug|gm|g|kg|ml|l|iu|u|%|meq|mmol)(?:/\d*(?:\.\d+)?\s*(?:mg|mcg|gm|g|ml|l))?\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val PAREN_REGEX = Regex("""\([^)]*\)""")
+        private val NON_ALNUM_REGEX = Regex("""[^a-z0-9]+""")
+        private val STRENGTH_COMPONENT_REGEX = Regex(
+            """(\d+(?:\.\d+)?|\.\d+)\s*(mcg|ug|mg|gm|gms|gram|grams|g|kg|ml|l|iu|kiu|miu|units?|u|meq|mmol|%)(?:\s*/\s*(\d+(?:\.\d+)?)?\s*(ml|l|g|gm|mg|dose|actuation|puff|drop|drops|cap|tab|vial|amp|5ml))?""",
+            RegexOption.IGNORE_CASE,
+        )
 
         internal fun normalizeBrandToken(raw: String): String =
             raw.trim()
@@ -455,11 +733,157 @@ class LiveMedicineCatalogClient(
                 .replace(Regex("""[^a-z0-9+]+"""), " ")
                 .trim()
 
+        internal fun baseBrandSearchQuery(raw: String): String {
+            val cleaned = raw
+                .replace(PAREN_REGEX, " ")
+                .replace("I.V.", " ", ignoreCase = true)
+                .replace("I.M.", " ", ignoreCase = true)
+                .replace(UNIT_STRIP_REGEX, " ")
+                .replace(Regex("""[-_/.,:;+]+"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            val tokens = cleaned.split(" ").filter { it.isNotBlank() }.toMutableList()
+            while (tokens.size > 1 && (
+                    tokens.last().lowercase(Locale.ROOT) in STOP_FORM_WORDS ||
+                        tokens.last().matches(Regex("""\d+(?:\.\d+)?"""))
+                    )
+            ) {
+                tokens.removeAt(tokens.lastIndex)
+            }
+            val result = tokens.joinToString(" ").trim()
+            return if (result.length >= 2) result else raw.trim()
+        }
+
+        internal fun stripBrandBaseKey(raw: String): String {
+            val stripped = NON_ALNUM_REGEX.replace(baseBrandSearchQuery(raw).lowercase(Locale.ROOT), "")
+            return stripped.ifBlank { NON_ALNUM_REGEX.replace(raw.lowercase(Locale.ROOT), "") }
+        }
+
         internal fun normalizeStrengthToken(raw: String): String =
             raw.trim()
                 .lowercase(Locale.ROOT)
                 .replace(Regex("""\s+"""), "")
                 .replace("gm", "g")
+
+        internal fun strengthMatchKeys(strength: String): Set<String> {
+            val s = strength.trim().lowercase(Locale.ROOT).replace(",", "").replace("×", "x")
+            if (s.isEmpty()) return emptySet()
+            val matches = STRENGTH_COMPONENT_REGEX.findAll(s).toList()
+            if (matches.isEmpty()) {
+                val raw = NON_ALNUM_REGEX.replace(s, "")
+                return if (raw.isNotEmpty()) setOf(raw) else emptySet()
+            }
+            val exact = ArrayList<String>(matches.size)
+            val alt = ArrayList<String>(matches.size)
+            val base = ArrayList<String>(matches.size)
+            for (m in matches) {
+                val canon = canonicalStrengthComponent(
+                    m.groupValues[1],
+                    m.groupValues[2],
+                    m.groupValues[3].takeIf { it.isNotBlank() },
+                    m.groupValues[4].takeIf { it.isNotBlank() },
+                )
+                exact.add(canon)
+                when {
+                    canon.endsWith("%") -> {
+                        val v = canon.dropLast(1).toDoubleOrNull()
+                        alt.add(if (v != null) "${formatCompactNum(v * 10.0)}mg/ml" else canon)
+                    }
+                    canon.endsWith("mg/ml") -> {
+                        val v = canon.dropLast(5).toDoubleOrNull()
+                        alt.add(if (v != null) "${formatCompactNum(v / 10.0)}%" else canon)
+                    }
+                    else -> alt.add(canon)
+                }
+                base.add(canonicalStrengthComponent(m.groupValues[1], m.groupValues[2], null, null))
+            }
+            return setOf(
+                exact.sorted().joinToString("+"),
+                alt.sorted().joinToString("+"),
+                "BASE:" + base.sorted().joinToString("+"),
+            )
+        }
+
+        private fun canonicalStrengthComponent(
+            numStr: String,
+            unitStr: String,
+            denNumStr: String?,
+            denUnitStr: String?,
+        ): String {
+            var num = numStr.toDoubleOrNull() ?: return NON_ALNUM_REGEX.replace("$numStr$unitStr", "")
+            var u = when (unitStr.lowercase(Locale.ROOT)) {
+                "gm", "gms", "gram", "grams" -> "g"
+                "ug" -> "mcg"
+                "unit", "units" -> "u"
+                else -> unitStr.lowercase(Locale.ROOT)
+            }
+            if (u == "g" && num < 1.0) {
+                num *= 1000.0; u = "mg"
+            } else if (u == "mg" && num >= 1000.0 && num % 1000.0 == 0.0) {
+                num /= 1000.0; u = "g"
+            } else if (u == "mcg" && num >= 1000.0 && num % 1000.0 == 0.0) {
+                num /= 1000.0; u = "mg"
+            }
+            if (denUnitStr != null) {
+                var du = denUnitStr.lowercase(Locale.ROOT).let { if (it == "gm") "g" else it }
+                val den = if (du == "5ml") {
+                    du = "ml"; 5.0
+                } else {
+                    denNumStr?.toDoubleOrNull() ?: 1.0
+                }
+                if (u == "g" && du == "ml" && den == 100.0) return "${formatCompactNum(num)}%"
+                if (u == "mg" && du == "ml" && den == 100.0) return "${formatCompactNum(num / 1000.0)}%"
+                return if (den == 1.0) "${formatCompactNum(num)}$u/$du"
+                else "${formatCompactNum(num)}$u/${formatCompactNum(den)}$du"
+            }
+            return "${formatCompactNum(num)}$u"
+        }
+
+        private fun formatCompactNum(v: Double): String {
+            val rounded = kotlin.math.round(v)
+            return if (kotlin.math.abs(v - rounded) < 1e-6) {
+                rounded.toLong().toString()
+            } else {
+                String.format(Locale.US, "%.4f", v).trimEnd('0').trimEnd('.')
+            }
+        }
+
+        internal fun formFamily(raw: String): String {
+            val f = raw.lowercase(Locale.ROOT)
+            return when {
+                f.isBlank() -> "other"
+                "tab" in f || "caplet" in f -> "tab"
+                "cap" in f -> "cap"
+                "susp" in f -> "susp"
+                "syr" in f || "elixir" in f -> "syr"
+                "inj" in f || "infus" in f || "vial" in f || "amp" in f -> "inj"
+                "drop" in f || "ophthalmic" in f || "otic" in f -> "drop"
+                "cream" in f -> "cream"
+                "oint" in f -> "oint"
+                "gel" in f -> "gel"
+                "spray" in f || "nasal" in f -> "spray"
+                "inhal" in f || "nebul" in f || "respul" in f -> "inh"
+                "supp" in f -> "supp"
+                "powd" in f || "sachet" in f || "granul" in f -> "pow"
+                "sol" in f || "liquid" in f || "mouth" in f || "gargle" in f || "lotion" in f -> "sol"
+                else -> "other"
+            }
+        }
+
+        internal fun genericCoreTokens(name: String): Set<String> =
+            PAREN_REGEX.replace(name.lowercase(Locale.ROOT), " ")
+                .replace(NON_ALNUM_REGEX, " ")
+                .split(" ")
+                .filter { it.length >= 3 && it !in GENERIC_IGNORE_WORDS }
+                .toSet()
+
+        internal fun genericOverlapOk(g1: Set<String>, g2: Set<String>): Boolean {
+            if (g1.isEmpty() || g2.isEmpty()) return false
+            val inter = g1.intersect(g2)
+            if (inter.isEmpty()) return false
+            val smaller = minOf(g1.size, g2.size)
+            return if (smaller == 1) true else inter.size.toDouble() / smaller >= 0.5
+        }
 
         internal fun normalizeFormToken(raw: String): String {
             val clean = raw.trim().lowercase(Locale.ROOT)
@@ -484,25 +908,36 @@ class LiveMedicineCatalogClient(
             candidateBrand: String,
             candidateStrength: String,
             candidateForm: String,
+            candidateGeneric: String = "",
         ): Boolean {
             val reqBrand = normalizeBrandToken(requested.brandName)
             val candBrand = normalizeBrandToken(candidateBrand)
             if (reqBrand.isEmpty() || candBrand.isEmpty()) return false
-            if (reqBrand != candBrand) return false
 
-            val reqStr = normalizeStrengthToken(requested.strength)
-            val candStr = normalizeStrengthToken(candidateStrength)
-            if (reqStr.isNotEmpty() && candStr.isNotEmpty() && reqStr != candStr) {
+            val reqBase = stripBrandBaseKey(requested.brandName)
+            val candBase = stripBrandBaseKey(candidateBrand)
+            val brandOk = reqBrand == candBrand || (reqBase.isNotEmpty() && reqBase == candBase)
+            if (!brandOk) return false
+
+            val reqGen = genericCoreTokens(requested.genericName)
+            val candGen = genericCoreTokens(candidateGeneric)
+            if (reqGen.isNotEmpty() && candGen.isNotEmpty() && !genericOverlapOk(reqGen, candGen)) {
                 return false
             }
 
-            val reqForm = normalizeFormToken(requested.dosageForm)
-            val candForm = normalizeFormToken(candidateForm)
-            if (reqForm.isNotEmpty() && candForm.isNotEmpty() &&
-                reqForm != candForm &&
-                !candForm.contains(reqForm) &&
-                !reqForm.contains(candForm)
-            ) {
+            val reqKeys = strengthMatchKeys(requested.strength)
+            val candKeys = strengthMatchKeys(candidateStrength)
+            val reqExact = reqKeys.filterNot { it.startsWith("BASE:") }.toSet()
+            val candExact = candKeys.filterNot { it.startsWith("BASE:") }.toSet()
+            if (reqExact.isNotEmpty() && candExact.isNotEmpty()) {
+                val exactMatch = reqExact.any { it in candExact }
+                val baseMatch = reqKeys.filter { it.startsWith("BASE:") }.any { it in candKeys }
+                if (!exactMatch && !baseMatch) return false
+            }
+
+            val reqFam = formFamily(requested.dosageForm)
+            val candFam = formFamily(candidateForm)
+            if (reqFam != "other" && candFam != "other" && reqFam != candFam) {
                 return false
             }
             return true
@@ -771,9 +1206,15 @@ object MedExHtmlParser {
             val attrs = match.groupValues[1]
             val body = match.groupValues[2]
 
-            val brandUrl = extractAttr(attrs, "data-href").trim()
+            val rawUrl = extractAttr(attrs, "data-href").trim()
+            val brandUrl = when {
+                rawUrl.startsWith("http://medex.com.bd", ignoreCase = true) -> "https://" + rawUrl.substring(7)
+                rawUrl.startsWith("/") -> "${LiveMedicineCatalogClient.MEDEX_BASE}$rawUrl"
+                else -> rawUrl
+            }
             val brandNameAttr = decodeHtmlEntities(extractAttr(attrs, "data-name")).trim()
             val strengthAttr = decodeHtmlEntities(extractAttr(attrs, "data-strength")).trim()
+            val dataPriceRaw = decodeHtmlEntities(extractAttr(attrs, "data-price")).trim()
             val cells = Regex("""<td[^>]*>(.*?)</td>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
                 .findAll(body)
                 .map { it.groupValues[1] }
@@ -784,7 +1225,12 @@ object MedExHtmlParser {
             val strength = strengthAttr.ifBlank { cells.getOrNull(2)?.let(::stripTags).orEmpty() }
             val company = cells.getOrNull(3)?.let(::stripTags).orEmpty()
             val priceCellHtml = cells.getOrNull(4).orEmpty()
-            val (unitPrice, packInfo) = parsePricingBlock(priceCellHtml)
+            val (parsedUnitPrice, packInfo) = parsePricingBlock(priceCellHtml)
+            val fallbackPrice = parsedUnitPrice ?: dataPriceRaw
+                .replace(",", "")
+                .toDoubleOrNull()
+                ?.takeIf { it > 0.0 }
+                ?.let { String.format(Locale.US, "৳%.2f/pc", it) }
 
             if (brandName.isNotBlank()) {
                 out.add(
@@ -794,8 +1240,70 @@ object MedExHtmlParser {
                         dosageForm = form,
                         strength = strength,
                         company = company,
-                        unitPriceDisplay = unitPrice.orEmpty(),
+                        unitPriceDisplay = fallbackPrice.orEmpty(),
                         packInfo = packInfo,
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    fun parseGenericIndexHtml(html: String): List<Pair<String, String>> {
+        val out = LinkedHashMap<String, String>()
+        val cardRegex = Regex(
+            """<a[^>]+href="(https?://medex\.com\.bd/generics/\d+/[^"/]+)"[^>]*>(.*?)</a>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        cardRegex.findAll(html).forEach { m ->
+            val rawUrl = m.groupValues[1].trim()
+            val url = if (rawUrl.startsWith("http://", ignoreCase = true)) "https://" + rawUrl.substring(7) else rawUrl
+            val inner = m.groupValues[2]
+            val titleMatch = Regex("""class="[^"]*data-row-top[^"]*"[^>]*>(.*?)</div>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                .find(inner)?.groupValues?.get(1)
+            val name = stripTags(titleMatch ?: inner)
+            if (url.isNotBlank() && name.isNotBlank()) {
+                out.putIfAbsent(url, name)
+            }
+        }
+        return out.entries.map { it.key to it.value }
+    }
+
+    fun parseBrandCardsHtml(html: String): List<LiveSearchBrandHit> {
+        val out = ArrayList<LiveSearchBrandHit>()
+        val cardRegex = Regex(
+            """<a[^>]+href="(https?://medex\.com\.bd/brands/\d+/[^"]+)"[^>]*class="[^"]*hoverable-block[^"]*"[^>]*>(.*?)</a>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        cardRegex.findAll(html).forEach { m ->
+            val rawUrl = m.groupValues[1].trim()
+            val url = if (rawUrl.startsWith("http://", ignoreCase = true)) "https://" + rawUrl.substring(7) else rawUrl
+            val body = m.groupValues[2]
+            val topRaw = Regex("""data-row-top[^>]*>(.*?)</div>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                .find(body)?.groupValues?.get(1) ?: return@forEach
+            val form = Regex("""<span[^>]*class="[^"]*inline-dosage-form[^"]*"[^>]*>(.*?)</span>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                .find(topRaw)?.groupValues?.get(1)?.let(::stripTags).orEmpty()
+            val brandName = stripTags(
+                topRaw.replace(
+                    Regex("""<span[^>]*class="[^"]*inline-dosage-form[^"]*"[^>]*>.*?</span>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)),
+                    "",
+                ),
+            )
+            val strength = Regex("""data-row-strength[^>]*>(.*?)</div>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                .find(body)?.groupValues?.get(1)?.let(::stripTags).orEmpty()
+            val generic = Regex("""data-row-generic[^>]*>(.*?)</div>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                .find(body)?.groupValues?.get(1)?.let(::stripTags).orEmpty()
+            val company = Regex("""data-row-company[^>]*>(.*?)</div>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                .find(body)?.groupValues?.get(1)?.let(::stripTags).orEmpty()
+            if (brandName.isNotBlank()) {
+                out.add(
+                    LiveSearchBrandHit(
+                        url = url,
+                        brandName = brandName,
+                        strength = strength,
+                        dosageForm = form,
+                        genericName = generic,
+                        manufacturer = company,
                     ),
                 )
             }

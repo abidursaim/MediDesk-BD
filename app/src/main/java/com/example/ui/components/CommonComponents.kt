@@ -81,6 +81,8 @@ fun MediDeskTopBar(
     onToggleLanguage: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    title: String? = null,
+    subtitle: String? = null,
 ) {
     val semantic = LocalMediDeskColors.current
     val strings = LocalStrings.current
@@ -142,22 +144,35 @@ fun MediDeskTopBar(
                     Spacer(modifier = Modifier.width(10.dp))
                 }
 
-                Text(
-                    text = strings.appName,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Column(
                     modifier = Modifier.weight(1f),
-                )
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
+                    Text(
+                        text = title?.takeIf { it.isNotBlank() } ?: strings.appName,
+                        style = if (title != null) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.88f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
 
                 // Crisp one-tap EN <-> বাংলা pill button with 48dp minimum touch target
                 Surface(
                     onClick = onToggleLanguage,
                     color = MaterialTheme.colorScheme.primaryContainer,
                     shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("language_toggle_button"),
@@ -237,7 +252,7 @@ fun MediDeskTopBar(
                     }
                 }
             }
-            HorizontalDivider(color = semantic.subtleDivider)
+            HorizontalDivider(thickness = 0.8.dp, color = semantic.subtleDivider)
         }
     }
 }
@@ -256,9 +271,9 @@ fun StatusPill(
         modifier = modifier,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             if (icon != null) {
                 Icon(
@@ -300,8 +315,8 @@ fun ErrorBanner(
 
     Surface(
         color = bgColor,
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, borderColor),
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(0.8.dp, borderColor),
         modifier = modifier
             .fillMaxWidth()
             .testTag("error_banner"),
