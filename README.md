@@ -31,7 +31,7 @@
 
 ### 1. Built-In Multi-Source Offline Medicine Database (77,307 Brands)
 - Works **immediately on first launch** with zero internet connection or API key required.
-- Bundles an indexed SQLite catalog (`app/src/main/assets/medidesk_catalog.db`, 33.97 MB uncompressed) combining **DGDA**, **MedEx BD (Allopathic + Herbal)**, **Arogga BD v3**, **WSAyan Clinical Monographs**, and **MedEasy BD (OTC & Prescription)**:
+- Bundles a gzip-compressed indexed SQLite catalog (`app/src/main/assets/medidesk_catalog.dbz`, 8.10 MB compressed / 33.97 MB uncompressed) combining **DGDA**, **MedEx BD (Allopathic + Herbal)**, **Arogga BD v3**, **WSAyan Clinical Monographs**, and **MedEasy BD (OTC & Prescription)**:
   - **77,307 deduplicated brands** (**76,304 allopathic** + **1,003 herbal**)
   - **3,761 generic ingredient groups**
   - **831 pharmaceutical manufacturers**
@@ -139,7 +139,7 @@ git push origin v1.7.0
 ```text
 app/src/main/
 ├── assets/
-│   └── medidesk_catalog.db        # Merged & indexed 77k+ medicine SQLite catalog
+│   └── medidesk_catalog.dbz       # Compressed, merged & indexed 77k+ medicine SQLite catalog
 ├── java/com/example/
 │   ├── MainActivity.kt
 │   ├── data/

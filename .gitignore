@@ -19,5 +19,6 @@ debug.keystore
 *.jks
 *.keystore
 keystore.txt
+keystore_base64.txt
 .android-preview/
 

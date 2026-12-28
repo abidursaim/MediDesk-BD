@@ -833,22 +833,22 @@ private fun GuidedMedicineListSection(
                         )
                     }
 
-                    val hasPrice = showPrices && !displayPrice.isNullOrBlank()
-                    val hasRoleNote = !item.roleNote.isNullOrBlank()
-                    if (hasPrice || hasRoleNote) {
+                    val validPrice = displayPrice?.takeIf { showPrices && it.isNotBlank() }
+                    val validRoleNote = item.roleNote?.takeIf { it.isNotBlank() }
+                    if (validPrice != null || validRoleNote != null) {
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                             itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (hasPrice) {
+                            if (validPrice != null) {
                                 Surface(
                                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
                                     shape = RoundedCornerShape(8.dp),
                                 ) {
                                     Text(
-                                        text = displayPrice!!,
+                                        text = validPrice,
                                         style = MaterialTheme.typography.labelMedium,
                                         fontFamily = if (strings.language == AppLanguage.EN) {
                                             JetBrainsMonoFamily
@@ -861,9 +861,9 @@ private fun GuidedMedicineListSection(
                                     )
                                 }
                             }
-                            if (hasRoleNote) {
+                            if (validRoleNote != null) {
                                 Text(
-                                    text = item.roleNote!!,
+                                    text = validRoleNote,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (isIntense) semantic.cautionText else MaterialTheme.colorScheme.primary,
                                 )

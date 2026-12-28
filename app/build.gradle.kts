@@ -18,7 +18,8 @@ android {
     applicationId = "com.abidursaim.medideskbd"
     minSdk = 24
     targetSdk = 37
-    versionCode = 9
+    val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+    versionCode = if (ciRunNumber != null && ciRunNumber > 0) 9 + ciRunNumber else 9
     versionName = "1.9.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -60,7 +61,20 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all {
+        it.systemProperty(
+          "robolectric.dependency.repo.url",
+          "https://maven-central.storage-download.googleapis.com/maven2",
+        )
+      }
+    }
+  }
+  androidResources {
+    noCompress += listOf("db", "dbz")
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true

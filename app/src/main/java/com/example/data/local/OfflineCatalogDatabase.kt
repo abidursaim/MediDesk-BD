@@ -21,6 +21,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.zip.GZIPInputStream
 
 data class CatalogStats(
     val brandCount: Int = 0,
@@ -182,7 +183,9 @@ class OfflineCatalogDatabase(private val context: Context) {
         target.parentFile?.mkdirs()
         val tempFile = File(target.parentFile, "$DB_NAME.${System.nanoTime()}.tmp")
         if (tempFile.exists()) tempFile.delete()
-        context.assets.open(ASSET_NAME).use { input ->
+        val gzStream = runCatching { context.assets.open(ASSET_GZ_NAME) }.getOrNull()
+        val rawStream = gzStream?.let { GZIPInputStream(it, 64 * 1024) } ?: context.assets.open(ASSET_NAME)
+        rawStream.use { input ->
             FileOutputStream(tempFile).use { output ->
                 val buffer = ByteArray(64 * 1024)
                 while (true) {
@@ -1623,11 +1626,12 @@ class OfflineCatalogDatabase(private val context: Context) {
 
     companion object {
         private val sharedMutex = Mutex()
+        private const val ASSET_GZ_NAME = "medidesk_catalog.dbz"
         private const val ASSET_NAME = "medidesk_catalog.db"
         private const val DB_NAME = "medidesk_catalog.db"
         private const val PREFS_NAME = "medidesk_catalog_prefs"
         private const val KEY_VERSION = "catalog_db_version"
-        private const val CATALOG_VERSION = 4
+        private const val CATALOG_VERSION = 5
         const val OFFLINE_CATALOG_LABEL = "Offline DB (DGDA + MedEx + Arogga + MedEasy)"
         const val LIVE_SYNCED_CATALOG_LABEL = "Live Multi-Source"
     }

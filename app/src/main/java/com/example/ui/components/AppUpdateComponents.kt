@@ -382,8 +382,6 @@ fun InAppUpdateBanner(
                                 }
                             }
                         }
-
-                        else -> Unit
                     }
                 }
             }

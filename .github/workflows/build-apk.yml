@@ -50,10 +50,16 @@ jobs:
         run: |
           set -euo pipefail
           APP_VERSION=$(sed -nE 's/.*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)
-          APP_CODE=$(sed -nE 's/.*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' app/build.gradle.kts | head -n 1)
-          if [ -z "$APP_VERSION" ] || [ -z "$APP_CODE" ]; then
+          BASE_CODE=$(sed -nE 's/.*versionCode[[:space:]]*=.*([0-9]+)[[:space:]]*$/\1/p' app/build.gradle.kts | head -n 1)
+          if [ -z "$APP_VERSION" ] || [ -z "$BASE_CODE" ]; then
             echo "::error::Failed to parse versionName or versionCode from app/build.gradle.kts"
             exit 1
+          fi
+          RUN_NUM="${GITHUB_RUN_NUMBER:-0}"
+          if [ "$RUN_NUM" -gt 0 ] 2>/dev/null; then
+            APP_CODE=$((BASE_CODE + RUN_NUM))
+          else
+            APP_CODE="$BASE_CODE"
           fi
           TAG_VERSION="v${APP_VERSION#v}"
           echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
@@ -137,22 +143,55 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          GZ_PATH="app/src/main/assets/medidesk_catalog.dbz"
           DB_PATH="app/src/main/assets/medidesk_catalog.db"
-          if [ ! -s "$DB_PATH" ]; then
-            echo "::error::Missing bundled catalog at $DB_PATH"
+          if [ ! -s "$GZ_PATH" ] && [ ! -s "$DB_PATH" ]; then
+            echo "::error::Missing bundled catalog ($GZ_PATH or $DB_PATH)"
             exit 1
           fi
-          ls -lh "$DB_PATH"
-          python3 -c "
+          ls -lh app/src/main/assets/
+          python3 - <<'PY'
+          import gzip
+          import os
+          import shutil
           import sqlite3
-          c = sqlite3.connect('$DB_PATH')
-          brands = c.execute('SELECT count(*) FROM brands').fetchone()[0]
-          priced = c.execute(\"SELECT count(*) FROM brands WHERE price IS NOT NULL AND price != ''\").fetchone()[0]
-          cols = [r[1] for r in c.execute('PRAGMA table_info(brands)')]
-          linked = c.execute(\"SELECT count(*) FROM brands WHERE source_url IS NOT NULL AND source_url != ''\").fetchone()[0] if 'source_url' in cols else 0
-          print(f'Bundled catalog: {brands:,} brands | {priced:,} priced | {linked:,} live-linked')
-          assert brands >= 70000, f'Expected >= 70k brands, found {brands}'
-          "
+
+          gz_path = "app/src/main/assets/medidesk_catalog.dbz"
+          raw_path = "app/src/main/assets/medidesk_catalog.db"
+          temp_path = "/tmp/medidesk_catalog_verify.db"
+
+          if os.path.exists(gz_path) and os.path.getsize(gz_path) > 0:
+              with gzip.open(gz_path, "rb") as src, open(temp_path, "wb") as dst:
+                  shutil.copyfileobj(src, dst)
+              check_path = temp_path
+              print(f"Verified asset archive: {gz_path} ({os.path.getsize(gz_path) / 1048576:.2f} MB) -> {os.path.getsize(temp_path) / 1048576:.2f} MB uncompressed")
+          else:
+              check_path = raw_path
+              print(f"Verified raw asset DB: {raw_path} ({os.path.getsize(raw_path) / 1048576:.2f} MB)")
+
+          try:
+              c = sqlite3.connect(check_path)
+              qc = c.execute("PRAGMA quick_check").fetchone()[0]
+              brands = c.execute("SELECT count(*) FROM brands").fetchone()[0]
+              priced = c.execute("SELECT count(*) FROM brands WHERE price IS NOT NULL AND TRIM(price) != ''").fetchone()[0]
+              cols = [r[1] for r in c.execute("PRAGMA table_info(brands)")]
+              linked = c.execute("SELECT count(*) FROM brands WHERE source_url IS NOT NULL AND TRIM(source_url) != ''").fetchone()[0] if "source_url" in cols else 0
+              c.close()
+              print(f"Bundled catalog: quick_check={qc} | {brands:,} brands | {priced:,} priced | {linked:,} live-linked")
+              assert qc == "ok", f"SQLite quick_check failed: {qc}"
+              assert brands >= 70000, f"Expected >= 70k brands, found {brands}"
+              assert priced >= 65000, f"Expected >= 65k priced brands, found {priced}"
+              assert linked >= 60000, f"Expected >= 60k live-linked brands, found {linked}"
+          finally:
+              if os.path.exists(temp_path):
+                  os.remove(temp_path)
+          PY
+
+      - name: Run unit & Robolectric tests
+        shell: bash
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest --no-daemon --no-configuration-cache --no-build-cache --stacktrace
 
       - name: Build APK
         shell: bash
@@ -187,6 +226,10 @@ jobs:
         shell: bash
         run: |
           printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > my-upload-key.jks
+          if [ ! -s "my-upload-key.jks" ]; then
+            echo "::error::Decoded release keystore my-upload-key.jks is empty."
+            exit 1
+          fi
           ./gradlew assembleRelease --no-daemon --no-configuration-cache --no-build-cache --stacktrace
 
       - name: Package versioned APK (without 'debug') & SHA-256 checksums
@@ -222,7 +265,7 @@ jobs:
           APKSIGNER=""
           for root in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "/usr/local/lib/android/sdk"; do
             if [ -n "$root" ] && [ -d "$root/build-tools" ]; then
-              APKSIGNER=$(find "$root/build-tools" -type f -name apksigner -executable 2>/dev/null | sort -V | tail -n 1 || true)
+              APKSIGNER=$(find "$root/build-tools" \( -type f -o -type l \) -name apksigner -executable 2>/dev/null | sort -V | tail -n 1 || true)
               if [ -n "$APKSIGNER" ]; then
                 break
               fi
@@ -274,10 +317,11 @@ jobs:
           fi
 
           TITLE="MediDesk ${TAG}"
-          NOTES="Versioned APK release for **MediDesk ${TAG}** (versionCode ${CODE}).
-
-          - **APK:** \`MediDesk-v${VERSION}.apk\` (signed with persistent app key for seamless updates without conflict)
-          - **Integrity:** \`SHA256SUMS.txt\` (verified automatically by the inbuilt updater)"
+          NOTES=$(printf '%s\n' \
+            "Versioned APK release for **MediDesk ${TAG}** (versionCode ${CODE})." \
+            "" \
+            "- **APK:** \`MediDesk-v${VERSION}.apk\` (signed with persistent app key for seamless updates without conflict)" \
+            "- **Integrity:** \`SHA256SUMS.txt\` (verified automatically by the inbuilt updater)")
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Updating existing release ${TAG}..."
