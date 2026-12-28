@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.model.AiGuidedResponse
 import com.example.data.model.AiProvider
+import com.example.data.model.AlternativeBrand
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
 import com.example.data.model.AppUpdateDownloadState
@@ -686,6 +687,89 @@ class MediDeskUnitTests {
         )
         assertTrue(badge.contains("Manual Verified"))
         assertTrue(badge.contains(EnglishStrings.dbVerify.verifiedToday))
+    }
+
+    @Test
+    fun `medex mobile alternate brands HTML parser extracts company form strength and pack price`() {
+        val mobileHtml = """
+            <table>
+              <tr class="brand-row" data-name="Corangi" data-company="77" data-strength="10 mg" data-price="6" data-href="https://medex.com.bd/brands/3124/corangi-10-mg-tablet">
+                <td>
+                  <div class="row data-row">
+                    <div class="col-xs-12 data-row-top">
+                      <span class="md-icon-container"><img src="https://medex.com.bd/img/dosage-forms/tablet.png" alt="Tablet" class="dosage-icon"></span>
+                      Corangi
+                      <span class="inline-dosage-form">Tablet</span>
+                    </div>
+                    <div class="col-xs-12 data-row-strength"><span class="grey-ligten">10 mg</span></div>
+                    <div class="col-xs-12"><span class="data-row-company">UniMed UniHealth Pharmaceuticals Ltd.</span></div>
+                    <div class="col-xs-12 packages-wrapper mt-5">
+                      <div class="package-container">
+                        <span>Unit Price:</span><span>৳ 6.00</span>
+                        <span class="pack-size-info">(3 x 10: ৳ 180.00)</span>
+                      </div>
+                    </div>
+                  </div>
+                </td>
+              </tr>
+            </table>
+        """.trimIndent()
+
+        val rows = MedExHtmlParser.parseAlternateBrandsPage(mobileHtml)
+        assertEquals(1, rows.size)
+        val row = rows.first()
+        assertEquals("Corangi", row.brandName)
+        assertEquals("Tablet", row.dosageForm)
+        assertEquals("10 mg", row.strength)
+        assertEquals("UniMed UniHealth Pharmaceuticals Ltd.", row.company)
+        assertEquals("৳6.00/pc", row.unitPriceDisplay)
+        assertEquals("(30's pack: ৳ 180.00)", row.packInfo)
+    }
+
+    @Test
+    fun `mergeAlternativesPreservingCompanies retains company names and existing alternatives on refresh`() {
+        val existingOffline = listOf(
+            AlternativeBrand(
+                brandName = "Napa",
+                strengthAndForm = "500 mg Tablet",
+                company = "Beximco Pharmaceuticals Ltd.",
+                approxMrpBdt = "৳0.80/pc",
+                packInfo = "10's strip: ৳ 8.00",
+                dar = "001-0123-001",
+            ),
+            AlternativeBrand(
+                brandName = "Ace",
+                strengthAndForm = "500 mg Tablet",
+                company = "Square Pharmaceuticals PLC",
+                approxMrpBdt = "৳0.80/pc",
+            ),
+        )
+        // Simulates a live Arogga/AI refresh that updates Napa's price but omits Napa's company or other company brands
+        val refreshedPrimary = listOf(
+            AlternativeBrand(
+                brandName = "Napa",
+                strengthAndForm = "500 mg Tablet",
+                company = "",
+                approxMrpBdt = "৳1.20/pc",
+                packInfo = "(10's strip: ৳ 12.00)",
+                priceUncertain = false,
+            ),
+        )
+
+        val merged = com.example.data.repository.MediDeskRepository.mergeAlternativesPreservingCompanies(
+            searchedBrand = "Napa",
+            searchedManufacturer = "Beximco Pharmaceuticals Ltd.",
+            primary = refreshedPrimary,
+            fallbacks = existingOffline,
+        )
+
+        assertEquals(2, merged.size)
+        assertEquals("Napa", merged[0].brandName)
+        assertEquals("Beximco Pharmaceuticals Ltd.", merged[0].company)
+        assertEquals("৳1.20/pc", merged[0].approxMrpBdt)
+        assertEquals("001-0123-001", merged[0].dar)
+        assertEquals("Ace", merged[1].brandName)
+        assertEquals("Square Pharmaceuticals PLC", merged[1].company)
     }
 }
 

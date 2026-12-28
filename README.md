@@ -5,7 +5,7 @@
 
   **Fast, bilingual Android pharmacy counter medicine lookup, live online pricing & generic alternative finder** inspired by **DIMS**, powered by an indexed **77,307-brand multi-source offline catalog** (**65,197** live-linked across **MedEx BD / Arogga BD / MedEasy BD**), and optional **multi-provider AI**.
 
-  ![Version](https://img.shields.io/badge/version-1.9.0%20(build%209)-12604D?style=flat-square)
+  ![Version](https://img.shields.io/badge/version-1.9.1%20(build%2010)-12604D?style=flat-square)
   ![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024--37)-0E5A47?style=flat-square)
   ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose%20%2B%20M3-1E6B56?style=flat-square)
   ![License](https://img.shields.io/badge/license-MIT-486059?style=flat-square)
@@ -43,13 +43,13 @@
 
 ### 2. Multi-Source Live Online Updates (`MedEx BD`, `MedEasy BD`, `Arogga BD` & `Remote JSON`)
 - **Up-to-Date Anytime — No AI Key Required:** Refresh any medicine directly from its detail screen using pre-linked URLs first (with automatic MedEx search, **MedEasy BD** `__NEXT_DATA__` monograph & price lookup, and **Arogga BD** retail price fallback).
-- **Selectable Full-Database Updater:** In **Settings**, choose any combination of **MedEx Allopathic**, **MedEx Herbal**, **MedEasy OTC/Rx**, and **Remote JSON** to update the full offline catalog with live progress, **Pause / Resume**, and **Cancel** controls. Manually verified pharmacist prices are always preserved.
-- **Complete Live Monographs:** Pulls unit retail price, multi-pack pricing (including `NxM` notation such as `Xyflo 10 mg Tablet` at `৳ 19.20/pc` and `3 x 10: ৳ 576.00`), manufacturer, DGDA DAR, generic, indications, adult/pediatric dosing, mode of action, drug interactions, precautions, contraindications, side effects, pregnancy & lactation, overdose effects, storage conditions, and equivalent alternate brands.
+- **Full-Database Updater:** In **Settings**, choose any combination of **Arogga BD API**, **MedEx Allopathic**, **MedEx Herbal**, **MedEasy OTC/Rx**, and **Remote JSON** to update the full offline catalog with live progress, **Pause / Resume**, and **Cancel** controls. Manually verified pharmacist prices are always preserved.
+- **Complete Live Monographs:** Pulls unit retail price, multi-pack pricing (including `NxM` notation such as `Xyflo 10 mg Tablet` at `৳ 19.20/pc` and `3 x 10: ৳ 576.00`), manufacturer, DGDA DAR, generic, indications, adult/pediatric dosing, mode of action, drug interactions, precautions, contraindications, side effects, pregnancy & lactation, overdose effects, storage conditions, and equivalent alternate brands across manufacturers (preserving company names across all live and AI refreshes).
 - **Persistent Local Sync:** Stores live updates directly in the writable local SQLite catalog (`last_online_updated_at`, `source_url`, `overdose_effects`, `storage_conditions`), displays the live source badge (`MedEx BD` / `MedEasy BD` / `Arogga BD`) with timestamp and source link, tracks live-updated and linked brand counts, and preserves saved bookmarks.
 
-### 3. Clear Dashboard & Tailored Brand / Generic / Company Lookup
-- **Big-Button Starting Dashboard:** Clean counter action buttons for **Brand Name Search**, **Generic Name Search**, and **Company Search**, plus visible **Search via AI** and **AI Chatbot** options that unlock once an API key is saved.
-- **Brand Search Display:** Shows **Brand Name** large first, **Generic Name** and manufacturer beneath, pricing (`৳`), clinical monograph sections, and a sticky filterable **Alternative Brands** list with **"Show more"** pagination where clicking any alternative opens that brand's detail page.
+### 3. Clear Dashboard & Dedicated Brand / Generic / Company / AI Pages
+- **Big-Button Dashboard + General Search:** Clean counter action buttons for **Brand Name Search**, **Generic Name Search**, and **Company Search**, alongside a quick **General Search** bar and visible **Search via AI** / **AI Chatbot** controls that unlock once an API key is saved.
+- **Brand Search Display:** Shows **Brand Name** large first, **Generic Name** and manufacturer beneath, pricing (`৳`), clinical monograph sections, and a sticky filterable **Alternative Brands** list displaying company names and **"Show more"** pagination where clicking any alternative opens that brand's detail page.
 - **Generic Search Display:** Shows **Generic Name** large with **only the Medicine List** underneath for rapid generic-to-brand counter dispensing.
 - **Company Search & Catalog Browser:** Search across **831 pharmaceutical manufacturers**, view total medicine & generic counts, and browse a selected company's full catalog with live text filtering, dosage-form filter chips, **A–Z Brand / By Generic** sorting, and pagination.
 
@@ -85,9 +85,9 @@
 This repository includes an automated workflow at [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) for versioned APK artifacts and GitHub Releases.
 
 ### Automatic Versioned Releases & Artifacts
-1. Update `versionCode` and `versionName` in `app/build.gradle.kts` (currently `versionCode = 9`, `versionName = "1.9.0"`).
+1. Update `versionCode` and `versionName` in `app/build.gradle.kts` (currently `versionCode = 10` locally / `10 + GITHUB_RUN_NUMBER` in CI, `versionName = "1.9.1"`).
 2. Push to `main` / `master` or trigger **Actions → Build & Release MediDesk APK → Run workflow**.
-3. The workflow builds the APK, runs unit & Robolectric tests, verifies the APK signature, outputs **`MediDesk-v<version>.apk`** (and **`MediDesk-v<version>-release.apk`** when release signing secrets are set) alongside `SHA256SUMS.txt`, uploads the workflow artifact, and publishes the versioned **`v<version>` GitHub Release**.
+3. The workflow verifies the compressed 77,307-brand catalog (`medidesk_catalog.dbz`), runs unit & Robolectric tests, builds the APK, verifies the APK signature, outputs **`MediDesk-v<version>.apk`** (and **`MediDesk-v<version>-release.apk`** when release signing secrets are set) alongside `SHA256SUMS.txt`, uploads the workflow artifact, and publishes the versioned **`v<version>` GitHub Release**.
 4. Pull Requests build, test, and upload artifacts without modifying Releases.
 
 > **Note:** The repository includes `debug.keystore.base64` so CI signs debug APKs with the same persistent certificate across builds (preventing package-conflict errors during updates).
@@ -103,8 +103,8 @@ Add these repository secrets under **Settings → Secrets and variables → Acti
 
 Push a matching version tag to publish a versioned GitHub Release directly:
 ```bash
-git tag v1.7.0
-git push origin v1.7.0
+git tag v1.9.1
+git push origin v1.9.1
 ```
 
 ---

@@ -50,7 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           APP_VERSION=$(sed -nE 's/.*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)
-          BASE_CODE=$(sed -nE 's/.*versionCode[[:space:]]*=.*([0-9]+)[[:space:]]*$/\1/p' app/build.gradle.kts | head -n 1)
+          BASE_CODE=$(sed -nE 's/.*versionCode[[:space:]]*=.*[^0-9]([0-9]+)[[:space:]]*$/\1/p' app/build.gradle.kts | head -n 1)
           if [ -z "$APP_VERSION" ] || [ -z "$BASE_CODE" ]; then
             echo "::error::Failed to parse versionName or versionCode from app/build.gradle.kts"
             exit 1

@@ -4,6 +4,19 @@ All notable changes to **MediDesk** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.1] - 2026-12-27
+
+### Added
+- **Compressed Offline Catalog Asset (`CATALOG_VERSION = 5`, `medidesk_catalog.dbz`)**: Packaged the verified 77,307-brand (`70,989` priced, `65,197` live-linked) catalog in an `8.10 MB` gzip stream unpacked on first open, preserving the full dataset across GitHub sync and CI builds.
+- **CI Unit Test Gate & Auto-Incrementing `versionCode`**: Added `:app:testDebugUnitTest` to `.github/workflows/build-apk.yml`, Google Maven Central mirror configuration for offline/reliable Robolectric dependency resolution, and `GITHUB_RUN_NUMBER`-based `versionCode` progression (`10 + run_number`).
+
+### Fixed
+- **Alternative Brand Company Names Vanishing After Refresh**: Fixed `MedExHtmlParser.parseAlternateBrandsPage` to parse MedEx's mobile 1-`<td>` `.data-row` layout (`data-row-company`, `inline-dosage-form`, `data-row-strength`, `packages-wrapper`) in addition to the 5-column desktop table, and added `MediDeskRepository.mergeAlternativesPreservingCompanies` so refreshing via MedEx, Arogga v3, MedEasy, OpenRouter Web Search, or AI Refresh preserves all alternative brands and manufacturer names without overwriting them with blank/`"Unknown"` values.
+- **UI & Updater Polish**: Enabled 2-line wrapping on alternative brand subtitles for long company names, expanded `file_paths.xml` (`external-files-path` + `cache-path`), updated `.gitignore` for `keystore_base64.txt`, and cleared remaining Kotlin deprecation warnings.
+
+### Changed
+- **Version Bump**: Incremented version to `1.9.1` (base `versionCode = 10`).
+
 ## [1.9.0] - 2026-12-27
 
 ### Added

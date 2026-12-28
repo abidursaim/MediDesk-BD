@@ -4,13 +4,14 @@ Thank you for helping keep **MediDesk** accurate and useful for Bangladeshi phar
 
 ## Contributing Offline Medicine Data
 
-The bundled offline database lives at:
-`app/src/main/assets/medidesk_catalog.db`
+The bundled compressed offline database lives at:
+`app/src/main/assets/medidesk_catalog.dbz`
 
-It is built by merging and deduplicating three public Bangladeshi datasets:
+It is built by merging and deduplicating public Bangladeshi datasets:
 - `Mahadih534/all-Bangladeshi-medicines` (MedEx)
 - `sabsar42/Bangladesh-Medicine-Data-Analysis` (DGDA Human Allopathic)
 - `WSAyan/medicinedb` (MIT License, clinical monographs)
+- Arogga BD v3 API & MedEasy BD OTC/Rx listings
 
 ### Clinical Accuracy Rules
 1. **Only real DGDA-registered Bangladeshi brands** and verified generic mappings. Never invent placeholder or fictional brand names.

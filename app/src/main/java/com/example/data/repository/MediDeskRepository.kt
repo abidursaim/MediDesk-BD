@@ -353,6 +353,13 @@ class MediDeskRepository(
             } else {
                 catalogDb?.applyLiveMedicineBundle(bundle)
 
+                val catalogRefreshedAlts = catalogDb?.loadMedicineDetail(variant)?.detail?.alternatives.orEmpty()
+                val existingAlts = existingRecord?.detail?.alternatives.orEmpty()
+                val fallbackManufacturer = bundle.detail.manufacturer
+                    ?.takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
+                    ?: existingRecord?.detail?.manufacturer?.takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
+                    ?: variant.manufacturer.takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
+
                 val now = bundle.detail.lastOnlineUpdatedAt ?: System.currentTimeMillis()
                 val parsedUnit = parseUnitPrice(bundle.detail.approxMrpBdt)
                 val existingUnit = existingRecord?.unitPriceBdt?.takeIf { it > 0.0 }
@@ -369,7 +376,15 @@ class MediDeskRepository(
                 } else {
                     existingRecord?.packSize ?: bundle.detail.packInfo
                 }
+                val mergedAlternatives = mergeAlternativesPreservingCompanies(
+                    searchedBrand = bundle.detail.searchedBrand.ifBlank { variant.brandName },
+                    searchedManufacturer = fallbackManufacturer.orEmpty(),
+                    primary = bundle.detail.alternatives,
+                    fallbacks = catalogRefreshedAlts + existingAlts,
+                )
                 val safeDetail = bundle.detail.copy(
+                    manufacturer = fallbackManufacturer,
+                    alternatives = mergedAlternatives,
                     approxMrpBdt = if (parsedUnit > 0.0) {
                         bundle.detail.approxMrpBdt
                     } else {
@@ -495,24 +510,45 @@ class MediDeskRepository(
                             }
 
                         val existingAlts = existingRecord?.detail?.alternatives.orEmpty()
-                        val mergedAlts = if (existingAlts.isNotEmpty()) {
-                            existingAlts.map { alt ->
-                                if (alt.brandName.equals(live.brandName.ifBlank { variant.brandName }, ignoreCase = true) && unitStr != null) {
-                                    alt.copy(approxMrpBdt = unitStr, packInfo = packText ?: alt.packInfo, priceUncertain = false)
-                                } else {
-                                    alt
-                                }
+                        val catalogFallbackAlts = catalogDb?.loadMedicineDetail(variant)?.detail?.alternatives.orEmpty()
+                        val combinedFallbackAlts = existingAlts + catalogFallbackAlts
+                        val resolvedMaker = live.manufacturer.ifBlank {
+                            existingRecord?.detail?.manufacturer.orEmpty().ifBlank { variant.manufacturer }
+                        }
+                        val targetBrandName = live.brandName.ifBlank { variant.brandName }
+                        val livePrimaryAlts = buildList {
+                            if (unitStr != null || resolvedMaker.isNotBlank()) {
+                                add(
+                                    AlternativeBrand(
+                                        brandName = targetBrandName,
+                                        strengthAndForm = listOf(
+                                            variant.strength.ifBlank { live.strength },
+                                            variant.dosageForm.ifBlank { live.dosageForm },
+                                        ).filter { it.isNotBlank() }.joinToString(" "),
+                                        company = resolvedMaker,
+                                        approxMrpBdt = unitStr ?: existingRecord?.detail?.approxMrpBdt ?: "Price unavailable",
+                                        packInfo = packText,
+                                        priceUncertain = unitStr == null,
+                                    ),
+                                )
                             }
-                        } else {
-                            live.alternatives.filter { it.isNotBlank() }.map { altName ->
-                                AlternativeBrand(
-                                    brandName = altName.trim(),
-                                    strengthAndForm = listOf(live.strength, live.dosageForm).filter { it.isNotBlank() }.joinToString(" "),
-                                    company = "",
-                                    approxMrpBdt = "Price unavailable",
+                            live.alternatives.filter { it.isNotBlank() }.forEach { altName ->
+                                add(
+                                    AlternativeBrand(
+                                        brandName = altName.trim(),
+                                        strengthAndForm = listOf(live.strength, live.dosageForm).filter { it.isNotBlank() }.joinToString(" "),
+                                        company = "",
+                                        approxMrpBdt = "Price unavailable",
+                                    ),
                                 )
                             }
                         }
+                        val mergedAlts = mergeAlternativesPreservingCompanies(
+                            searchedBrand = variant.brandName.ifBlank { live.brandName },
+                            searchedManufacturer = resolvedMaker,
+                            primary = livePrimaryAlts,
+                            fallbacks = combinedFallbackAlts,
+                        )
 
                         val detail = MedicineDetailPayload(
                             searchedBrand = variant.brandName.ifBlank { live.brandName },
@@ -1119,18 +1155,37 @@ class MediDeskRepository(
             is ApiResult.Success -> {
                 val now = System.currentTimeMillis()
                 val preservedBookmark = existing?.isBookmarked ?: false
-                val unitPrice = parseUnitPrice(api.data.approxMrpBdt ?: variant.approxMrpBdt)
-                val stripPrice = RemoteCatalogSyncClient.computeDefaultStripPrice(unitPrice, api.data.dosageForm.ifBlank { variant.dosageForm })
+                val existingDetail = existing?.let { runCatching { detailAdapter.fromJson(it.detailJson) }.getOrNull() }
+                val catalogDetail = catalogDb?.loadMedicineDetail(variant)?.detail
+                val resolvedManufacturer = api.data.manufacturer?.takeIf { it.isNotBlank() }
+                    ?: existingDetail?.manufacturer?.takeIf { it.isNotBlank() }
+                    ?: catalogDetail?.manufacturer?.takeIf { it.isNotBlank() }
+                    ?: variant.manufacturer.takeIf { it.isNotBlank() }
+                val mergedAlts = mergeAlternativesPreservingCompanies(
+                    searchedBrand = api.data.searchedBrand.ifBlank { variant.brandName },
+                    searchedManufacturer = resolvedManufacturer.orEmpty(),
+                    primary = api.data.alternatives,
+                    fallbacks = existingDetail?.alternatives.orEmpty() + catalogDetail?.alternatives.orEmpty(),
+                )
+                val resolvedDetail = api.data.copy(
+                    manufacturer = resolvedManufacturer,
+                    alternatives = mergedAlts,
+                    approxMrpBdt = api.data.approxMrpBdt ?: existingDetail?.approxMrpBdt ?: catalogDetail?.approxMrpBdt,
+                    packInfo = api.data.packInfo ?: existingDetail?.packInfo ?: catalogDetail?.packInfo,
+                    dar = api.data.dar ?: existingDetail?.dar ?: catalogDetail?.dar ?: variant.dar,
+                )
+                val unitPrice = parseUnitPrice(resolvedDetail.approxMrpBdt ?: variant.approxMrpBdt)
+                val stripPrice = RemoteCatalogSyncClient.computeDefaultStripPrice(unitPrice, resolvedDetail.dosageForm.ifBlank { variant.dosageForm })
                 val priceSource = if (api.webGrounded) "Live Web" else "Local Cache"
                 if (settings.saveHistory || existing != null) {
                     val entity = CachedMedicineEntity(
                         cacheKey = key,
-                        brandName = api.data.searchedBrand.ifBlank { variant.brandName },
-                        genericName = api.data.genericName.ifBlank { variant.genericName },
-                        strength = api.data.strength.ifBlank { variant.strength },
-                        dosageForm = api.data.dosageForm.ifBlank { variant.dosageForm },
-                        therapeuticClass = api.data.therapeuticClass,
-                        detailJson = detailAdapter.toJson(api.data),
+                        brandName = resolvedDetail.searchedBrand.ifBlank { variant.brandName },
+                        genericName = resolvedDetail.genericName.ifBlank { variant.genericName },
+                        strength = resolvedDetail.strength.ifBlank { variant.strength },
+                        dosageForm = resolvedDetail.dosageForm.ifBlank { variant.dosageForm },
+                        therapeuticClass = resolvedDetail.therapeuticClass,
+                        detailJson = detailAdapter.toJson(resolvedDetail),
                         isBookmarked = preservedBookmark,
                         lastAccessedAt = now,
                         updatedAt = now,
@@ -1138,7 +1193,7 @@ class MediDeskRepository(
                         webGrounded = api.webGrounded,
                         unitPriceBdt = unitPrice,
                         stripPriceBdt = stripPrice,
-                        packSize = api.data.packInfo ?: variant.packInfo,
+                        packSize = resolvedDetail.packInfo ?: variant.packInfo,
                         lastUpdated = now,
                         priceSource = priceSource,
                         customNote = existing?.customNote,
@@ -1148,7 +1203,7 @@ class MediDeskRepository(
                 RepoResult.Success(
                     CachedMedicineRecord(
                         cacheKey = key,
-                        detail = api.data,
+                        detail = resolvedDetail,
                         isBookmarked = preservedBookmark,
                         lastAccessedAt = now,
                         updatedAt = now,
@@ -1157,7 +1212,7 @@ class MediDeskRepository(
                         loadedFromCache = false,
                         unitPriceBdt = unitPrice,
                         stripPriceBdt = stripPrice,
-                        packSize = api.data.packInfo ?: variant.packInfo,
+                        packSize = resolvedDetail.packInfo ?: variant.packInfo,
                         lastUpdated = now,
                         priceSource = priceSource,
                         customNote = existing?.customNote,
@@ -1483,4 +1538,100 @@ class MediDeskRepository(
 
     private fun normalizeKey(input: String): String =
         input.lowercase(Locale.ROOT).trim().replace(Regex("\\s+"), " ")
+
+    companion object {
+        internal fun mergeAlternativesPreservingCompanies(
+            searchedBrand: String,
+            searchedManufacturer: String,
+            primary: List<AlternativeBrand>,
+            fallbacks: List<AlternativeBrand>,
+        ): List<AlternativeBrand> {
+            fun cleanCo(raw: String): String {
+                val trimmed = raw.trim()
+                return if (trimmed.equals("Unknown", ignoreCase = true)) "" else trimmed
+            }
+
+            fun normToken(raw: String): String =
+                raw.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+
+            fun exactKey(alt: AlternativeBrand): String =
+                "${normToken(alt.brandName)}|${normToken(alt.strengthAndForm)}"
+
+            fun brandKey(alt: AlternativeBrand): String = normToken(alt.brandName)
+
+            val fallbackByExact = LinkedHashMap<String, AlternativeBrand>()
+            val fallbackByBrand = LinkedHashMap<String, AlternativeBrand>()
+            for (fb in fallbacks) {
+                if (fb.brandName.isBlank()) continue
+                val cleanFb = fb.copy(company = cleanCo(fb.company))
+                val ek = exactKey(cleanFb)
+                val existingExact = fallbackByExact[ek]
+                if (existingExact == null || (existingExact.company.isBlank() && cleanFb.company.isNotBlank())) {
+                    fallbackByExact[ek] = cleanFb
+                }
+                val bk = brandKey(cleanFb)
+                val existingBrand = fallbackByBrand[bk]
+                if (existingBrand == null || (existingBrand.company.isBlank() && cleanFb.company.isNotBlank())) {
+                    fallbackByBrand[bk] = cleanFb
+                }
+            }
+
+            val merged = ArrayList<AlternativeBrand>(primary.size + fallbacks.size)
+            val seenExact = HashSet<String>()
+            val seenBrands = HashSet<String>()
+
+            fun enrich(item: AlternativeBrand): AlternativeBrand {
+                val ek = exactKey(item)
+                val bk = brandKey(item)
+                val fb = fallbackByExact[ek] ?: fallbackByBrand[bk]
+                val cleanPrimaryCo = cleanCo(item.company)
+                val resolvedCo = cleanPrimaryCo
+                    .ifBlank { fb?.company?.let(::cleanCo).orEmpty() }
+                    .ifBlank {
+                        if (item.brandName.equals(searchedBrand, ignoreCase = true)) cleanCo(searchedManufacturer) else ""
+                    }
+                val hasValidPrimaryPrice = item.approxMrpBdt.isNotBlank() &&
+                    !item.approxMrpBdt.equals("Price unavailable", ignoreCase = true)
+                val resolvedPrice = if (hasValidPrimaryPrice) {
+                    item.approxMrpBdt
+                } else {
+                    fb?.approxMrpBdt?.takeIf { it.isNotBlank() } ?: item.approxMrpBdt.ifBlank { "Price unavailable" }
+                }
+                return item.copy(
+                    company = resolvedCo,
+                    strengthAndForm = item.strengthAndForm.ifBlank { fb?.strengthAndForm.orEmpty() },
+                    approxMrpBdt = resolvedPrice,
+                    packInfo = item.packInfo?.takeIf { it.isNotBlank() } ?: fb?.packInfo,
+                    priceUncertain = resolvedPrice.equals("Price unavailable", ignoreCase = true) ||
+                        (item.priceUncertain && !hasValidPrimaryPrice && fb?.priceUncertain != false),
+                    dar = item.dar?.takeIf { it.isNotBlank() } ?: fb?.dar,
+                )
+            }
+
+            for (item in primary) {
+                if (item.brandName.isBlank()) continue
+                val enriched = enrich(item)
+                val ek = exactKey(enriched)
+                if (seenExact.add(ek)) {
+                    seenBrands.add(brandKey(enriched))
+                    merged.add(enriched)
+                }
+            }
+
+            for (fb in fallbacks) {
+                if (fb.brandName.isBlank()) continue
+                val enriched = enrich(fb)
+                val ek = exactKey(enriched)
+                val bk = brandKey(enriched)
+                // Skip if primary already covers this exact entry or same brand with blank strength/form
+                val alreadyInPrimary = ek in seenExact || (bk in seenBrands && enriched.strengthAndForm.isBlank())
+                if (!alreadyInPrimary && seenExact.add(ek)) {
+                    seenBrands.add(bk)
+                    merged.add(enriched)
+                }
+            }
+
+            return merged
+        }
+    }
 }

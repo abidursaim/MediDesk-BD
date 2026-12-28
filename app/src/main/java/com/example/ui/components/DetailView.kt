@@ -910,15 +910,19 @@ fun MedicineDetailView(
                                             )
                                         }
                                     }
-                                    Text(
-                                        text = listOf(alt.company, alt.strengthAndForm)
-                                            .filter { it.isNotBlank() }
-                                            .joinToString(" · "),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    val subtitleParts = listOf(
+                                        alt.company.takeUnless { it.isBlank() || it.equals("Unknown", ignoreCase = true) }.orEmpty(),
+                                        alt.strengthAndForm,
+                                    ).filter { it.isNotBlank() }
+                                    if (subtitleParts.isNotEmpty()) {
+                                        Text(
+                                            text = subtitleParts.joinToString(" · "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,

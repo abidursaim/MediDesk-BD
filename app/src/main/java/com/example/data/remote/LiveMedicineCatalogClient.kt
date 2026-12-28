@@ -283,6 +283,7 @@ class LiveMedicineCatalogClient(
             targetBrand = brandPage.brandName,
             targetStrength = brandPage.strength,
             targetForm = brandPage.dosageForm,
+            fallbackManufacturer = brandPage.manufacturer.ifBlank { variant.manufacturer },
         )
 
         val currentInAlts = sameStrengthAlts.firstOrNull {
@@ -294,6 +295,7 @@ class LiveMedicineCatalogClient(
         val effectivePack = brandPage.packInfo
             ?.takeIf { it.isNotBlank() }
             ?: currentInAlts?.packInfo
+        val resolvedManufacturer = brandPage.manufacturer.ifBlank { variant.manufacturer }
 
         val now = System.currentTimeMillis()
         val detail = MedicineDetailPayload(
@@ -310,7 +312,7 @@ class LiveMedicineCatalogClient(
                             strengthAndForm = listOf(brandPage.strength, brandPage.dosageForm)
                                 .filter { it.isNotBlank() }
                                 .joinToString(" "),
-                            company = brandPage.manufacturer,
+                            company = resolvedManufacturer,
                             approxMrpBdt = price,
                             packInfo = effectivePack,
                             priceUncertain = false,
@@ -397,15 +399,23 @@ class LiveMedicineCatalogClient(
         val aroggaBundle = fetchAroggaBundleByQuery(variant) ?: return bundle
         val aroggaPrice = aroggaBundle.detail.approxMrpBdt?.takeIf { it.isNotBlank() } ?: return bundle
         val aroggaPack = aroggaBundle.detail.packInfo?.takeIf { it.isNotBlank() } ?: bundle.detail.packInfo
+        val mergedManufacturer = bundle.detail.manufacturer?.takeIf { it.isNotBlank() }
+            ?: aroggaBundle.detail.manufacturer?.takeIf { it.isNotBlank() }
         val mergedNote = bundle.detail.dataNote.orEmpty().replace(primaryLabel, "$primaryLabel + Arogga BD")
             .let { if (it.contains("Arogga")) it else "$it • Price: Arogga BD" }
         val mergedDetail = bundle.detail.copy(
             approxMrpBdt = aroggaPrice,
             packInfo = aroggaPack,
+            manufacturer = mergedManufacturer,
             dataNote = mergedNote,
             alternatives = bundle.detail.alternatives.map { alt ->
                 if (alt.brandName.equals(bundle.detail.searchedBrand, ignoreCase = true) && alt.priceUncertain) {
-                    alt.copy(approxMrpBdt = aroggaPrice, packInfo = aroggaPack, priceUncertain = false)
+                    alt.copy(
+                        company = alt.company.ifBlank { mergedManufacturer.orEmpty() },
+                        approxMrpBdt = aroggaPrice,
+                        packInfo = aroggaPack,
+                        priceUncertain = false,
+                    )
                 } else {
                     alt
                 }
@@ -643,13 +653,14 @@ class LiveMedicineCatalogClient(
         targetBrand: String,
         targetStrength: String,
         targetForm: String,
+        fallbackManufacturer: String = "",
     ): List<AlternativeBrand> {
-        val targetStrNorm = targetStrength.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), "")
-        val targetFormNorm = targetForm.trim().lowercase(Locale.ROOT)
+        val targetStrNorm = normalizeStrengthToken(targetStrength)
+        val targetFormNorm = normalizeFormToken(targetForm)
 
         val matched = allBrands.filter { row ->
-            val rowStrNorm = row.strength.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), "")
-            val rowFormNorm = row.dosageForm.trim().lowercase(Locale.ROOT)
+            val rowStrNorm = normalizeStrengthToken(row.strength)
+            val rowFormNorm = normalizeFormToken(row.dosageForm)
             when {
                 targetStrNorm.isNotEmpty() && rowStrNorm.isNotEmpty() -> rowStrNorm == targetStrNorm
                 targetFormNorm.isNotEmpty() && rowFormNorm.isNotEmpty() -> rowFormNorm == targetFormNorm
@@ -667,12 +678,19 @@ class LiveMedicineCatalogClient(
         )
 
         return sorted.map { row ->
+            val resolvedCompany = if (row.company.isNotBlank()) {
+                row.company
+            } else if (row.brandName.equals(targetBrand, ignoreCase = true)) {
+                fallbackManufacturer
+            } else {
+                ""
+            }
             AlternativeBrand(
                 brandName = row.brandName,
                 strengthAndForm = listOf(row.strength, row.dosageForm)
                     .filter { it.isNotBlank() }
                     .joinToString(" "),
-                company = row.company,
+                company = resolvedCompany,
                 approxMrpBdt = row.unitPriceDisplay.ifBlank { "Price unavailable" },
                 packInfo = row.packInfo,
                 priceUncertain = row.unitPriceDisplay.isBlank(),
@@ -1200,6 +1218,36 @@ object MedExHtmlParser {
 
     fun parseAlternateBrandsPage(html: String): List<LiveAlternateBrandRow> {
         val out = ArrayList<LiveAlternateBrandRow>()
+        val tdRegex = Regex("""<td[^>]*>(.*?)</td>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val inlineFormSpanRegex = Regex(
+            """<span[^>]*class="[^"]*inline-dosage-form[^"]*"[^>]*>.*?</span>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        val inlineFormContentRegex = Regex(
+            """<span[^>]*class="[^"]*inline-dosage-form[^"]*"[^>]*>(.*?)</span>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        val topBlockRegex = Regex(
+            """class="[^"]*data-row-top[^"]*"[^>]*>(.*?)</div>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        val strengthBlockRegex = Regex(
+            """class="[^"]*data-row-strength[^"]*"[^>]*>(.*?)</div>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        val companySpanRegex = Regex(
+            """<span[^>]*class="[^"]*data-row-company[^"]*"[^>]*>(.*?)</span>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        val companyDivRegex = Regex(
+            """class="[^"]*data-row-company[^"]*"[^>]*>(.*?)</div>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        val dosageImgAltRegex = Regex(
+            """<img[^>]*class="[^"]*dosage-icon[^"]*"[^>]*\balt=['"]([^'"]+)['"]""",
+            RegexOption.IGNORE_CASE,
+        )
+
         brandRowRegex.findAll(html).forEach { match ->
             val attrs = match.groupValues[1]
             val body = match.groupValues[2]
@@ -1213,16 +1261,34 @@ object MedExHtmlParser {
             val brandNameAttr = decodeHtmlEntities(extractAttr(attrs, "data-name")).trim()
             val strengthAttr = decodeHtmlEntities(extractAttr(attrs, "data-strength")).trim()
             val dataPriceRaw = decodeHtmlEntities(extractAttr(attrs, "data-price")).trim()
-            val cells = Regex("""<td[^>]*>(.*?)</td>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-                .findAll(body)
-                .map { it.groupValues[1] }
-                .toList()
+            val cells = tdRegex.findAll(body).map { it.groupValues[1] }.toList()
 
-            val brandName = brandNameAttr.ifBlank { cells.getOrNull(0)?.let(::stripTags).orEmpty() }
-            val form = cells.getOrNull(1)?.let(::stripTags).orEmpty()
-            val strength = strengthAttr.ifBlank { cells.getOrNull(2)?.let(::stripTags).orEmpty() }
-            val company = cells.getOrNull(3)?.let(::stripTags).orEmpty()
-            val priceCellHtml = cells.getOrNull(4).orEmpty()
+            val topHtml = topBlockRegex.find(body)?.groupValues?.get(1).orEmpty()
+            val mobileForm = inlineFormContentRegex.find(topHtml.ifBlank { body })
+                ?.groupValues?.get(1)?.let(::stripTags).orEmpty()
+                .ifBlank {
+                    dosageImgAltRegex.find(body)?.groupValues?.get(1)?.let(::decodeHtmlEntities)?.trim().orEmpty()
+                }
+            val mobileBrand = topHtml.takeIf { it.isNotBlank() }
+                ?.replace(inlineFormSpanRegex, "")
+                ?.let(::stripTags)
+                .orEmpty()
+            val mobileStrength = strengthBlockRegex.find(body)?.groupValues?.get(1)?.let(::stripTags).orEmpty()
+            val mobileCompany = companySpanRegex.find(body)?.groupValues?.get(1)?.let(::stripTags)
+                ?: companyDivRegex.find(body)?.groupValues?.get(1)?.let(::stripTags)
+                ?: ""
+
+            val isDesktopTable = cells.size >= 4
+            val brandName = brandNameAttr
+                .ifBlank { if (isDesktopTable) cells[0].let(::stripTags) else mobileBrand }
+                .ifBlank { cells.firstOrNull()?.let(::stripTags).orEmpty() }
+            val form = (if (isDesktopTable) cells[1].let(::stripTags) else "").ifBlank { mobileForm }
+            val strength = strengthAttr
+                .ifBlank { if (isDesktopTable) cells[2].let(::stripTags) else mobileStrength }
+                .ifBlank { mobileStrength }
+            val company = (if (isDesktopTable) cells[3].let(::stripTags) else "").ifBlank { mobileCompany }
+            val priceCellHtml = if (isDesktopTable) cells.getOrNull(4).orEmpty().ifBlank { body } else body
+
             val (parsedUnitPrice, packInfo) = parsePricingBlock(priceCellHtml)
             val fallbackPrice = parsedUnitPrice ?: dataPriceRaw
                 .replace(",", "")
